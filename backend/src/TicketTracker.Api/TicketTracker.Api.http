@@ -1,0 +1,27 @@
+@TicketTracker.Api_HostAddress = http://localhost:5172
+
+### List tickets (paginated + filtered)
+GET {{TicketTracker.Api_HostAddress}}/api/tickets?page=1&pageSize=10
+Accept: application/json
+
+### Ticket summary (counts per status & priority)
+GET {{TicketTracker.Api_HostAddress}}/api/tickets/summary
+Accept: application/json
+
+### Create a ticket
+POST {{TicketTracker.Api_HostAddress}}/api/tickets
+Content-Type: application/json
+
+{
+  "title": "SSO login returns 404 after password reset",
+  "description": "Reproduced on Chrome 131 with Okta SAML.",
+  "priority": "high"
+}
+
+### Update ticket status
+PATCH {{TicketTracker.Api_HostAddress}}/api/tickets/1/status
+Content-Type: application/json
+
+{
+  "status": "in_progress"
+}
