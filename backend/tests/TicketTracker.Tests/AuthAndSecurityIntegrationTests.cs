@@ -1,0 +1,205 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using TicketTracker.Api.Controllers;
+using TicketTracker.Api.Domain;
+using TicketTracker.Api.DTOs;
+
+namespace TicketTracker.Tests;
+
+public sealed class AuthAndSecurityIntegrationTests(TestWebApplicationFactory factory)
+    : IClassFixture<TestWebApplicationFactory>, IAsyncLifetime
+{
+    public Task InitializeAsync() => factory.ResetTicketsAndUsersAsync();
+
+    public Task DisposeAsync() => Task.CompletedTask;
+
+    [Fact]
+    public async Task Register_AlwaysAssignsAgentRole_IgnoringMassAssignedRoleField()
+    {
+        using var client = factory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            full_name = "Alice Agent",
+            email = "alice@test.local",
+            password = "Strong#Password123!",
+            role = "Admin",
+            roles = new[] { "Admin" }
+        });
+
+        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        var auth = await response.Content.ReadFromJsonAsync<AuthResponseDto>(TestWebApplicationFactory.JsonOptions);
+        Assert.NotNull(auth);
+        Assert.Equal([AppRoles.Agent], auth.User.Roles);
+
+        var meClient = factory.CreateClient();
+        meClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        var meResp = await meClient.GetAsync("/api/auth/me");
+        Assert.Equal(HttpStatusCode.OK, meResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task Login_LocksAccountAfterRepeatedFailedAttempts()
+    {
+        await factory.RegisterAgentClientAsync("lockme@test.local", "Valid#Password123!", "Lock Target");
+        using var client = factory.CreateClient();
+
+        for (var i = 0; i < 5; i++)
+        {
+            var attempt = await client.PostAsJsonAsync("/api/auth/login", new
+            {
+                email = "lockme@test.local",
+                password = "Wrong#Password999!"
+            });
+            if (i < 4)
+            {
+                Assert.Equal(HttpStatusCode.Unauthorized, attempt.StatusCode);
+            }
+            else
+            {
+                Assert.Equal(HttpStatusCode.Locked, attempt.StatusCode);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task RefreshToken_RotatesOnUse_AndRevokesFamilyOnReuseAttack()
+    {
+        using var client = factory.CreateClient(
+            new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = false });
+
+        var regResp = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            full_name = "Rotation User",
+            email = "rotate@test.local",
+            password = "Valid#Password123!"
+        });
+        regResp.EnsureSuccessStatusCode();
+
+        var initialCookie = ExtractRefreshCookie(regResp);
+        Assert.False(string.IsNullOrWhiteSpace(initialCookie));
+
+        // 1. Legitimate refresh rotates the cookie
+        using var refreshReq1 = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh");
+        refreshReq1.Headers.Add("Cookie", $"{AuthController.RefreshCookieName}={initialCookie}");
+        var refreshResp1 = await client.SendAsync(refreshReq1);
+        Assert.Equal(HttpStatusCode.OK, refreshResp1.StatusCode);
+
+        var rotatedCookie = ExtractRefreshCookie(refreshResp1);
+        Assert.False(string.IsNullOrWhiteSpace(rotatedCookie));
+        Assert.NotEqual(initialCookie, rotatedCookie);
+
+        // 2. Replay the already-rotated initial cookie -> reuse detected -> 401 and family revoked
+        using var replayReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh");
+        replayReq.Headers.Add("Cookie", $"{AuthController.RefreshCookieName}={initialCookie}");
+        var replayResp = await client.SendAsync(replayReq);
+        Assert.Equal(HttpStatusCode.Unauthorized, replayResp.StatusCode);
+
+        // 3. Previously valid rotated cookie must now also be rejected because family was revoked
+        using var followUpReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/refresh");
+        followUpReq.Headers.Add("Cookie", $"{AuthController.RefreshCookieName}={rotatedCookie}");
+        var followUpResp = await client.SendAsync(followUpReq);
+        Assert.Equal(HttpStatusCode.Unauthorized, followUpResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task AdminEndpoints_ForbidAgent_AndAllowAdminToPromoteAndPurge()
+    {
+        var (agentClient, agentAuth) = await factory.RegisterAgentClientAsync("staff@test.local");
+        using var adminClient = await factory.CreateAdminClientAsync();
+
+        // Agent cannot access admin endpoints
+        var forbiddenUsersResp = await agentClient.GetAsync("/api/admin/users");
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenUsersResp.StatusCode);
+
+        var forbiddenPurgeResp = await agentClient.DeleteAsync("/api/admin/tickets/closed");
+        Assert.Equal(HttpStatusCode.Forbidden, forbiddenPurgeResp.StatusCode);
+
+        // Agent creates a closed ticket
+        var createResp = await agentClient.PostAsJsonAsync("/api/tickets", new
+        {
+            title = "Closed incident",
+            status = "closed",
+            priority = "low"
+        });
+        createResp.EnsureSuccessStatusCode();
+
+        // Admin lists users, promotes agent, and purges closed tickets
+        var usersResp = await adminClient.GetAsync("/api/admin/users");
+        Assert.Equal(HttpStatusCode.OK, usersResp.StatusCode);
+        var users = await usersResp.Content.ReadFromJsonAsync<List<AdminUserDto>>(TestWebApplicationFactory.JsonOptions);
+        Assert.NotNull(users);
+        Assert.Contains(users, u => u.Id == agentAuth.User.Id);
+
+        var promoteResp = await adminClient.PutAsJsonAsync(
+            $"/api/admin/users/{agentAuth.User.Id}/role",
+            new { role = AppRoles.Admin });
+        Assert.Equal(HttpStatusCode.OK, promoteResp.StatusCode);
+
+        var purgeResp = await adminClient.DeleteAsync("/api/admin/tickets/closed");
+        Assert.Equal(HttpStatusCode.OK, purgeResp.StatusCode);
+        var purgeResult = await purgeResp.Content.ReadFromJsonAsync<PurgeClosedTicketsResultDto>(
+            TestWebApplicationFactory.JsonOptions);
+        Assert.NotNull(purgeResult);
+        Assert.Equal(1, purgeResult.DeletedCount);
+    }
+
+    [Fact]
+    public async Task SecurityHeaders_ArePresentOnApiResponses()
+    {
+        using var client = factory.CreateClient();
+        var response = await client.GetAsync("/health");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+        Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+        Assert.Equal("strict-origin-when-cross-origin", response.Headers.GetValues("Referrer-Policy").Single());
+    }
+
+    [Fact]
+    public async Task AuthEndpoints_EnforceRateLimiting_With429AndRetryAfter()
+    {
+        await using var strictFactory = new TestWebApplicationFactory(authPermitLimit: 3);
+        await strictFactory.InitializeAsync();
+        using var client = strictFactory.CreateClient();
+
+        for (var i = 0; i < 3; i++)
+        {
+            var resp = await client.PostAsJsonAsync("/api/auth/login", new
+            {
+                email = "nobody@test.local",
+                password = "Wrong#Password123!"
+            });
+            Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
+        }
+
+        var limitedResp = await client.PostAsJsonAsync("/api/auth/login", new
+        {
+            email = "nobody@test.local",
+            password = "Wrong#Password123!"
+        });
+        Assert.Equal(HttpStatusCode.TooManyRequests, limitedResp.StatusCode);
+        Assert.True(limitedResp.Headers.Contains("Retry-After"));
+    }
+
+    private static string? ExtractRefreshCookie(HttpResponseMessage response)
+    {
+        if (!response.Headers.TryGetValues("Set-Cookie", out var cookies))
+        {
+            return null;
+        }
+
+        foreach (var header in cookies)
+        {
+            var prefix = $"{AuthController.RefreshCookieName}=";
+            if (header.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                var valuePart = header[prefix.Length..].Split(';', 2)[0];
+                return valuePart;
+            }
+        }
+
+        return null;
+    }
+}

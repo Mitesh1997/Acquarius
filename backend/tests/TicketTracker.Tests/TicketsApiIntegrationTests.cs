@@ -1,8 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Mvc;
 using TicketTracker.Api.Domain;
 using TicketTracker.Api.DTOs;
@@ -12,39 +10,64 @@ namespace TicketTracker.Tests;
 public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory)
     : IClassFixture<TestWebApplicationFactory>, IAsyncLifetime
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    private readonly HttpClient _anonymousClient = factory.CreateClient();
+    private HttpClient _agentClient = null!;
+
+    public async Task InitializeAsync()
     {
-        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false) }
-    };
+        await factory.ResetTicketsAndUsersAsync();
+        (_agentClient, _) = await factory.RegisterAgentClientAsync();
+    }
 
-    private readonly HttpClient _client = factory.CreateClient();
-
-    public Task InitializeAsync() => factory.ResetDatabaseAsync();
-
-    public Task DisposeAsync() => Task.CompletedTask;
+    public Task DisposeAsync()
+    {
+        _agentClient.Dispose();
+        return Task.CompletedTask;
+    }
 
     [Fact]
-    public async Task CreateTicket_WithValidPayload_ReturnsCreatedAndPersistsDefaults()
+    public async Task MutatingEndpoints_WhenUnauthenticated_Return401Unauthorized()
+    {
+        var postResp = await _anonymousClient.PostAsJsonAsync("/api/tickets", new { title = "Unauth" });
+        Assert.Equal(HttpStatusCode.Unauthorized, postResp.StatusCode);
+
+        var putResp = await _anonymousClient.PutAsJsonAsync(
+            "/api/tickets/1",
+            new { title = "Unauth", status = "open", priority = "low" });
+        Assert.Equal(HttpStatusCode.Unauthorized, putResp.StatusCode);
+
+        var patchResp = await _anonymousClient.PatchAsJsonAsync(
+            "/api/tickets/1/status",
+            new { status = "closed" });
+        Assert.Equal(HttpStatusCode.Unauthorized, patchResp.StatusCode);
+
+        var deleteResp = await _anonymousClient.DeleteAsync("/api/tickets/1");
+        Assert.Equal(HttpStatusCode.Unauthorized, deleteResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task CreateTicket_WithValidPayload_ReturnsCreatedAndSanitizesTitle()
     {
         var payload = new
         {
-            title = "  Payment webhook timeout  ",
+            title = "  Payment\u0007 webhook timeout  ",
             description = "  Stripe webhooks return 504 intermittently  ",
             priority = "high"
         };
 
-        var response = await _client.PostAsJsonAsync("/api/tickets", payload);
+        var response = await _agentClient.PostAsJsonAsync("/api/tickets", payload);
 
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         Assert.NotNull(response.Headers.Location);
 
-        var created = await response.Content.ReadFromJsonAsync<TicketDto>(JsonOptions);
+        var created = await response.Content.ReadFromJsonAsync<TicketDto>(TestWebApplicationFactory.JsonOptions);
         Assert.NotNull(created);
         Assert.True(created.Id > 0);
         Assert.Equal("Payment webhook timeout", created.Title);
         Assert.Equal("Stripe webhooks return 504 intermittently", created.Description);
         Assert.Equal(TicketStatus.Open, created.Status);
         Assert.Equal(TicketPriority.High, created.Priority);
+        Assert.False(string.IsNullOrWhiteSpace(created.CreatedByUserId));
         Assert.Equal(created.CreatedAt, created.UpdatedAt);
     }
 
@@ -53,7 +76,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     [InlineData("   ")]
     public async Task CreateTicket_WithBlankTitle_Returns400ValidationProblemDetails(string title)
     {
-        var response = await _client.PostAsJsonAsync("/api/tickets", new { title });
+        var response = await _agentClient.PostAsJsonAsync("/api/tickets", new { title });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
@@ -66,7 +89,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     public async Task CreateTicket_WithTitleOver120Characters_Returns400ValidationProblemDetails()
     {
         var tooLongTitle = new string('A', 121);
-        var response = await _client.PostAsJsonAsync("/api/tickets", new { title = tooLongTitle });
+        var response = await _agentClient.PostAsJsonAsync("/api/tickets", new { title = tooLongTitle });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
@@ -82,7 +105,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
             Encoding.UTF8,
             "application/json");
 
-        var response = await _client.PostAsync("/api/tickets", content);
+        var response = await _agentClient.PostAsync("/api/tickets", content);
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
@@ -90,7 +113,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     [Fact]
     public async Task GetById_WhenMissing_Returns404ProblemDetails()
     {
-        var response = await _client.GetAsync("/api/tickets/999999");
+        var response = await _anonymousClient.GetAsync("/api/tickets/999999");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
@@ -106,10 +129,10 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         await SeedTicketAsync("LOGIN redirect loop", "After OAuth callback", "in_progress", "medium");
         await SeedTicketAsync("Invoice PDF typo", "Header misaligned", "in_progress", "low");
 
-        var response = await _client.GetAsync("/api/tickets?status=in_progress&search=login");
+        var response = await _anonymousClient.GetAsync("/api/tickets?status=in_progress&search=login");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var page = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(JsonOptions);
+        var page = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(TestWebApplicationFactory.JsonOptions);
         Assert.NotNull(page);
         Assert.Equal(1, page.TotalCount);
         Assert.Single(page.Items);
@@ -123,10 +146,10 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         await SeedTicketAsync("100% CPU spike on worker", null, "open", "high");
         await SeedTicketAsync("1000 requests queued", null, "open", "low");
 
-        var response = await _client.GetAsync("/api/tickets?search=%25");
+        var response = await _anonymousClient.GetAsync("/api/tickets?search=%25");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var page = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(JsonOptions);
+        var page = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(TestWebApplicationFactory.JsonOptions);
         Assert.NotNull(page);
         Assert.Equal(1, page.TotalCount);
         Assert.Equal("100% CPU spike on worker", page.Items[0].Title);
@@ -140,10 +163,10 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
             await SeedTicketAsync($"Ticket {i}", null, "open", "medium");
         }
 
-        var response = await _client.GetAsync("/api/tickets?page=2&pageSize=2");
+        var response = await _anonymousClient.GetAsync("/api/tickets?page=2&pageSize=2");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var result = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(JsonOptions);
+        var result = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(TestWebApplicationFactory.JsonOptions);
         Assert.NotNull(result);
         Assert.Equal(2, result.Page);
         Assert.Equal(2, result.PageSize);
@@ -157,16 +180,16 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     {
         var created = await SeedTicketAsync("Initial title", "Initial desc", "open", "low");
 
-        var patchResp = await _client.PatchAsJsonAsync(
+        var patchResp = await _agentClient.PatchAsJsonAsync(
             $"/api/tickets/{created.Id}/status",
             new { status = "in_progress" });
         Assert.Equal(HttpStatusCode.OK, patchResp.StatusCode);
-        var patched = await patchResp.Content.ReadFromJsonAsync<TicketDto>(JsonOptions);
+        var patched = await patchResp.Content.ReadFromJsonAsync<TicketDto>(TestWebApplicationFactory.JsonOptions);
         Assert.NotNull(patched);
         Assert.Equal(TicketStatus.InProgress, patched.Status);
         Assert.Equal("Initial title", patched.Title);
 
-        var putResp = await _client.PutAsJsonAsync(
+        var putResp = await _agentClient.PutAsJsonAsync(
             $"/api/tickets/{created.Id}",
             new
             {
@@ -176,7 +199,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
                 priority = "high"
             });
         Assert.Equal(HttpStatusCode.OK, putResp.StatusCode);
-        var updated = await putResp.Content.ReadFromJsonAsync<TicketDto>(JsonOptions);
+        var updated = await putResp.Content.ReadFromJsonAsync<TicketDto>(TestWebApplicationFactory.JsonOptions);
         Assert.NotNull(updated);
         Assert.Equal("Updated title", updated.Title);
         Assert.Equal("Updated desc", updated.Description);
@@ -190,10 +213,10 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     {
         var created = await SeedTicketAsync("Temporary ticket", null, "open", "low");
 
-        var deleteResp = await _client.DeleteAsync($"/api/tickets/{created.Id}");
+        var deleteResp = await _agentClient.DeleteAsync($"/api/tickets/{created.Id}");
         Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
 
-        var getResp = await _client.GetAsync($"/api/tickets/{created.Id}");
+        var getResp = await _anonymousClient.GetAsync($"/api/tickets/{created.Id}");
         Assert.Equal(HttpStatusCode.NotFound, getResp.StatusCode);
     }
 
@@ -205,10 +228,10 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         await SeedTicketAsync("T3", null, "in_progress", "high");
         await SeedTicketAsync("T4", null, "closed", "low");
 
-        var response = await _client.GetAsync("/api/tickets/summary");
+        var response = await _anonymousClient.GetAsync("/api/tickets/summary");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        var summary = await response.Content.ReadFromJsonAsync<TicketSummaryDto>(JsonOptions);
+        var summary = await response.Content.ReadFromJsonAsync<TicketSummaryDto>(TestWebApplicationFactory.JsonOptions);
         Assert.NotNull(summary);
         Assert.Equal(4, summary.Total);
         Assert.Equal(2, summary.ByStatus.Open);
@@ -222,7 +245,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     [Fact]
     public async Task GetTickets_WithInvalidStatusQueryParam_Returns400ValidationProblemDetails()
     {
-        var response = await _client.GetAsync("/api/tickets?status=unknown_state");
+        var response = await _anonymousClient.GetAsync("/api/tickets?status=unknown_state");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();
@@ -233,14 +256,15 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     [Fact]
     public async Task SwaggerAndHealthEndpoints_RespondSuccessfully()
     {
-        var healthResponse = await _client.GetAsync("/health");
+        var healthResponse = await _anonymousClient.GetAsync("/health");
         Assert.Equal(HttpStatusCode.OK, healthResponse.StatusCode);
 
-        var swaggerResponse = await _client.GetAsync("/swagger/v1/swagger.json");
+        var swaggerResponse = await _anonymousClient.GetAsync("/swagger/v1/swagger.json");
         Assert.Equal(HttpStatusCode.OK, swaggerResponse.StatusCode);
         var swaggerJson = await swaggerResponse.Content.ReadAsStringAsync();
         Assert.Contains("/api/tickets", swaggerJson);
         Assert.Contains("/api/tickets/summary", swaggerJson);
+        Assert.Contains("/api/auth/login", swaggerJson);
     }
 
     private async Task<TicketDto> SeedTicketAsync(
@@ -249,10 +273,10 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         string status,
         string priority)
     {
-        var response = await _client.PostAsJsonAsync(
+        var response = await _agentClient.PostAsJsonAsync(
             "/api/tickets",
             new { title, description, status, priority });
         response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<TicketDto>(JsonOptions))!;
+        return (await response.Content.ReadFromJsonAsync<TicketDto>(TestWebApplicationFactory.JsonOptions))!;
     }
 }
