@@ -46,3 +46,10 @@ jobs:
         run: npm test
       - name: Production build
         run: npm run build
+      - name: Verify no committed secrets
+        working-directory: ..
+        run: |
+          if grep -rn "P@ssw0rd\|Trusted_Connection=True" backend/src appsettings* 2>/dev/null; then
+            echo "Hardcoded credential or connection string detected!"
+            exit 1
+          fi
