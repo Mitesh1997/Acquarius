@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   createTicket,
   deleteTicket,
@@ -192,17 +191,6 @@ export function TicketBoardPage() {
 
   return (
     <>
-      {!canManageTickets && (
-        <div className="inline-alert inline-alert--info dismissible-alert" role="status">
-          <span>
-            Viewing in read-only mode. Sign in to create, edit, or delete tickets.
-          </span>
-          <Link to="/login" className="btn btn-primary btn-sm">
-            Sign In
-          </Link>
-        </div>
-      )}
-
       {actionError && (
         <div className="inline-alert inline-alert--error dismissible-alert" role="alert">
           <span>{actionError}</span>

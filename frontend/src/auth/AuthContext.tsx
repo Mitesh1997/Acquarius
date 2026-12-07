@@ -12,9 +12,8 @@ import {
   login as loginApi,
   logout as logoutApi,
   refreshSession,
-  register as registerApi,
 } from '../api/ticketApi';
-import type { AppRole, LoginPayload, RegisterPayload, UserInfo } from '../types/auth';
+import type { AppRole, LoginPayload, UserInfo } from '../types/auth';
 
 interface AuthContextValue {
   user: UserInfo | null;
@@ -24,7 +23,6 @@ interface AuthContextValue {
   canManageTickets: boolean;
   hasRole: (role: AppRole) => boolean;
   login: (payload: LoginPayload) => Promise<UserInfo>;
-  register: (payload: RegisterPayload) => Promise<UserInfo>;
   logout: () => Promise<void>;
 }
 
@@ -80,12 +78,6 @@ export function AuthProvider({
     return auth.user;
   }, []);
 
-  const register = useCallback(async (payload: RegisterPayload): Promise<UserInfo> => {
-    const auth = await registerApi(payload);
-    setUser(auth.user);
-    return auth.user;
-  }, []);
-
   const logout = useCallback(async (): Promise<void> => {
     await logoutApi();
     setSessionTokens(null, null);
@@ -110,10 +102,9 @@ export function AuthProvider({
       canManageTickets,
       hasRole,
       login,
-      register,
       logout,
     };
-  }, [user, initializing, hasRole, login, register, logout]);
+  }, [user, initializing, hasRole, login, logout]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

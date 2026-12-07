@@ -169,17 +169,11 @@ export async function login(payload: LoginPayload): Promise<AuthResponse> {
   return auth;
 }
 
-export async function register(payload: RegisterPayload): Promise<AuthResponse> {
-  const auth = await request<AuthResponse>(
-    '/api/auth/register',
-    {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    },
-    false,
-  );
-  setSessionTokens(auth.access_token, auth.user);
-  return auth;
+export async function registerUserByAdmin(payload: RegisterPayload): Promise<AdminUser> {
+  return request<AdminUser>('/api/auth/register', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
 }
 
 export async function logout(): Promise<void> {

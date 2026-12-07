@@ -64,9 +64,9 @@ flowchart LR
   - Refresh tokens are 64-byte CSPRNG values stored only as **SHA-256 hashes** (`RefreshTokens.TokenHash`) and delivered in `HttpOnly`, `SameSite=Strict`, path-scoped (`/api/auth`) cookies.
   - Every `POST /api/auth/refresh` rotates the refresh token and marks the previous token revoked; replaying an already-revoked token triggers **reuse detection**, revoking the entire token family.
 - **Role-Based Authorization (`Admin`, `Agent`):**
-  - Public registration (`POST /api/auth/register`) always assigns `Agent` (mass-assignment protected).
-  - Creating, updating, changing status, and deleting tickets require an authenticated `Agent` or `Admin`.
-  - Administrative operations (`GET /api/admin/users`, `PUT /api/admin/users/{id}/role`, `DELETE /api/admin/tickets/closed`) require `Admin`.
+  - Registration (`POST /api/auth/register`) is restricted to **Admin** users (`[Authorize(Roles = "Admin")]`); initial Admin bootstrap uses `SeedAdmin` configuration outside source code.
+  - Viewing, searching, summarizing, creating, updating, changing status, and deleting tickets all require an authenticated `Agent` or `Admin`.
+  - Administrative operations (`GET /api/admin/users`, `PUT /api/admin/users/{id}/role`, `DELETE /api/admin/tickets/closed`, and user registration) require `Admin`.
 - **API & Infrastructure Hardening:**
   - Fixed-window rate limiting (`429 Too Many Requests` + `Retry-After`) on auth (`10/min`) and write (`60/min`) endpoints.
   - Security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy`, `Permissions-Policy`), strict CORS with `AllowCredentials()`, `UseHsts()` + `UseHttpsRedirection()` in production, `InputSanitizer`, and zero PII/token/password logging (`Microsoft.EntityFrameworkCore.Database.Command: Warning`).
@@ -184,7 +184,7 @@ All payloads use `snake_case` fields and enums (`open`, `in_progress`, `closed`;
 ### Auth Endpoints
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/auth/register` | Public (rate-limited) | Registers an `Agent` account, returns access token + `HttpOnly` refresh cookie |
+| `POST` | `/api/auth/register` | `Admin` | Admin-only registration of a new `Agent` or `Admin` user (does not alter Admin's session) |
 | `POST` | `/api/auth/login` | Public (rate-limited, lockout) | Authenticates user, returns access token + `HttpOnly` refresh cookie |
 | `POST` | `/api/auth/refresh` | `HttpOnly` cookie (rate-limited) | Rotates refresh token (with reuse detection) and issues a new access token |
 | `POST` | `/api/auth/logout` | Public | Revokes current refresh token and clears cookie |
@@ -193,9 +193,9 @@ All payloads use `snake_case` fields and enums (`open`, `in_progress`, `closed`;
 ### Ticket Endpoints
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/tickets` | Public | Paginated list supporting `?status=`, `?priority=`, `?search=`, `?page=1`, `?pageSize=10` |
-| `GET` | `/api/tickets/{id}` | Public | View single ticket |
-| `GET` | `/api/tickets/summary` | Public | SQL `GROUP BY` counts per status & priority |
+| `GET` | `/api/tickets` | `Agent` / `Admin` | Paginated list supporting `?status=`, `?priority=`, `?search=`, `?page=1`, `?pageSize=10` |
+| `GET` | `/api/tickets/{id}` | `Agent` / `Admin` | View single ticket |
+| `GET` | `/api/tickets/summary` | `Agent` / `Admin` | SQL `GROUP BY` counts per status & priority |
 | `POST` | `/api/tickets` | `Agent` / `Admin` | Create ticket |
 | `PUT` | `/api/tickets/{id}` | `Agent` / `Admin` | Update ticket |
 | `PATCH` | `/api/tickets/{id}/status` | `Agent` / `Admin` | Update ticket status |
@@ -212,6 +212,6 @@ All payloads use `snake_case` fields and enums (`open`, `in_progress`, `closed`;
 
 ## Assumptions & Trade-Offs
 
-1. **Read vs. Write Access:** `GET /api/tickets`, `GET /api/tickets/{id}`, and `GET /api/tickets/summary` allow read-only browsing so unauthenticated visitors see the board while all mutations (`POST`, `PUT`, `PATCH`, `DELETE`) strictly require an authenticated `Agent` or `Admin` JWT and `/admin` requires `Admin`.
+1. **Closed Support Portal & Admin Provisioning:** Every ticket endpoint (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) requires an authenticated `Agent` or `Admin` JWT, and new user registration (`POST /api/auth/register`) is restricted strictly to `Admin` users. Initial Admin bootstrap uses `SeedAdmin` configuration outside source code.
 2. **In-Memory Access Token + `HttpOnly` Refresh Cookie:** Avoids `localStorage` XSS exposure while retaining seamless page-reload persistence via silent refresh (`POST /api/auth/refresh`) over same-origin Vite/Nginx proxying (`SameSite=Strict`).
 3. **Testing Provider:** Integration tests use EF Core SQLite (`:memory:`) with real relational SQL and full ASP.NET Core Identity + JWT + RateLimiter pipelines so CI runs without requiring a live SQL Server daemon.

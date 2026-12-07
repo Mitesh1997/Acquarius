@@ -6,6 +6,7 @@ import {
 } from '../api/ticketApi';
 import { useAuth } from '../auth/AuthContext';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { RegisterPage } from './RegisterPage';
 import type { AdminUser, AppRole } from '../types/auth';
 
 export function AdminPage() {
@@ -101,6 +102,11 @@ export function AdminPage() {
           </div>
         )}
       </section>
+
+      <RegisterPage
+        embedded
+        onUserCreated={(created) => setUsers((prev) => [created, ...prev])}
+      />
 
       <section className="card" aria-label="User role management">
         <div className="section-header">

@@ -26,8 +26,12 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     }
 
     [Fact]
-    public async Task MutatingEndpoints_WhenUnauthenticated_Return401Unauthorized()
+    public async Task TicketEndpoints_WhenUnauthenticated_Return401Unauthorized()
     {
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _anonymousClient.GetAsync("/api/tickets")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _anonymousClient.GetAsync("/api/tickets/summary")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await _anonymousClient.GetAsync("/api/tickets/1")).StatusCode);
+
         var postResp = await _anonymousClient.PostAsJsonAsync("/api/tickets", new { title = "Unauth" });
         Assert.Equal(HttpStatusCode.Unauthorized, postResp.StatusCode);
 
@@ -113,7 +117,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     [Fact]
     public async Task GetById_WhenMissing_Returns404ProblemDetails()
     {
-        var response = await _anonymousClient.GetAsync("/api/tickets/999999");
+        var response = await _agentClient.GetAsync("/api/tickets/999999");
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ProblemDetails>();
@@ -129,7 +133,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         await SeedTicketAsync("LOGIN redirect loop", "After OAuth callback", "in_progress", "medium");
         await SeedTicketAsync("Invoice PDF typo", "Header misaligned", "in_progress", "low");
 
-        var response = await _anonymousClient.GetAsync("/api/tickets?status=in_progress&search=login");
+        var response = await _agentClient.GetAsync("/api/tickets?status=in_progress&search=login");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var page = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(TestWebApplicationFactory.JsonOptions);
@@ -146,7 +150,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         await SeedTicketAsync("100% CPU spike on worker", null, "open", "high");
         await SeedTicketAsync("1000 requests queued", null, "open", "low");
 
-        var response = await _anonymousClient.GetAsync("/api/tickets?search=%25");
+        var response = await _agentClient.GetAsync("/api/tickets?search=%25");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var page = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(TestWebApplicationFactory.JsonOptions);
@@ -163,7 +167,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
             await SeedTicketAsync($"Ticket {i}", null, "open", "medium");
         }
 
-        var response = await _anonymousClient.GetAsync("/api/tickets?page=2&pageSize=2");
+        var response = await _agentClient.GetAsync("/api/tickets?page=2&pageSize=2");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var result = await response.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(TestWebApplicationFactory.JsonOptions);
@@ -216,7 +220,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         var deleteResp = await _agentClient.DeleteAsync($"/api/tickets/{created.Id}");
         Assert.Equal(HttpStatusCode.NoContent, deleteResp.StatusCode);
 
-        var getResp = await _anonymousClient.GetAsync($"/api/tickets/{created.Id}");
+        var getResp = await _agentClient.GetAsync($"/api/tickets/{created.Id}");
         Assert.Equal(HttpStatusCode.NotFound, getResp.StatusCode);
     }
 
@@ -228,7 +232,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
         await SeedTicketAsync("T3", null, "in_progress", "high");
         await SeedTicketAsync("T4", null, "closed", "low");
 
-        var response = await _anonymousClient.GetAsync("/api/tickets/summary");
+        var response = await _agentClient.GetAsync("/api/tickets/summary");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var summary = await response.Content.ReadFromJsonAsync<TicketSummaryDto>(TestWebApplicationFactory.JsonOptions);
@@ -245,7 +249,7 @@ public sealed class TicketsApiIntegrationTests(TestWebApplicationFactory factory
     [Fact]
     public async Task GetTickets_WithInvalidStatusQueryParam_Returns400ValidationProblemDetails()
     {
-        var response = await _anonymousClient.GetAsync("/api/tickets?status=unknown_state");
+        var response = await _agentClient.GetAsync("/api/tickets?status=unknown_state");
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         var problem = await response.Content.ReadFromJsonAsync<ValidationProblemDetails>();

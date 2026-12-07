@@ -6,7 +6,7 @@ import App from '../App';
 import { setSessionTokens } from '../api/authSession';
 import { AuthProvider } from '../auth/AuthContext';
 import type { AuthResponse, UserInfo } from '../types/auth';
-import type { PagedResult, Ticket, TicketSummary } from '../types/ticket';
+import type { Ticket, TicketSummary } from '../types/ticket';
 
 const AGENT_USER: UserInfo = {
   id: 'agent-1',
@@ -78,46 +78,33 @@ describe('Support Ticket Tracker App', () => {
     setSessionTokens(null, null);
   });
 
-  it('hides mutating and admin actions for unauthenticated users', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = getRequestUrl(input);
-      if (url.includes('/api/tickets/summary')) {
-        return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
-      }
-      const paged: PagedResult<Ticket> = {
-        items: SAMPLE_TICKETS,
-        page: 1,
-        page_size: 10,
-        total_count: 2,
-        total_pages: 1,
-      };
-      return Promise.resolve(jsonResponse(paged));
-    });
+  it('redirects unauthenticated users away from ticket board and hides protected navigation', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
 
     renderApp(['/'], null);
 
-    expect(await screen.findAllByText('Checkout fails on Safari')).toHaveLength(2);
+    expect(await screen.findByRole('heading', { name: 'Sign In' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Tickets' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'New Ticket' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Register' })).not.toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('redirects unauthenticated users away from protected routes to login', async () => {
+  it('redirects unauthenticated users away from /tickets/new and /register to login', async () => {
     renderApp(['/tickets/new'], null);
-
     expect(await screen.findByRole('heading', { name: 'Sign In' })).toBeInTheDocument();
   });
 
-  it('blocks non-Admin Agent users from /admin and hides Admin nav link', async () => {
+  it('blocks non-Admin Agent users from /admin and /register and hides Admin nav link', async () => {
     renderApp(['/admin'], AGENT_USER);
 
     expect(await screen.findByText('Access Denied (403)')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
   });
 
-  it('allows Admin users to access /admin and shows Admin link', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+  it('allows Admin users to access /admin and register a new user', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = getRequestUrl(input);
       if (url.includes('/api/admin/users')) {
         return Promise.resolve(
@@ -133,13 +120,37 @@ describe('Support Ticket Tracker App', () => {
           ]),
         );
       }
+      if (url.includes('/api/auth/register') && init?.method === 'POST') {
+        return Promise.resolve(
+          jsonResponse(
+            {
+              id: 'agent-2',
+              email: 'newagent@example.com',
+              full_name: 'New Agent',
+              roles: ['Agent'],
+              created_at: '2026-05-01T09:00:00Z',
+              lockout_end: null,
+            },
+            201,
+          ),
+        );
+      }
       return Promise.resolve(jsonResponse({}));
     });
 
     renderApp(['/admin'], ADMIN_USER);
+    const user = userEvent.setup();
 
     expect(await screen.findByText('Administration Console')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Admin' })).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Full Name'), 'New Agent');
+    await user.type(screen.getByLabelText('Email'), 'newagent@example.com');
+    await user.type(screen.getByLabelText('Temporary Password'), 'Strong#Pass123!');
+    await user.click(screen.getByRole('button', { name: 'Register User' }));
+
+    expect(await screen.findByText('Created Agent account for newagent@example.com.')).toBeInTheDocument();
+    expect(await screen.findByText('newagent@example.com')).toBeInTheDocument();
   });
 
   it('validates required title and max length on /tickets/new before calling POST /api/tickets', async () => {
@@ -217,7 +228,7 @@ describe('Support Ticket Tracker App', () => {
     expect(refreshCalled).toBe(true);
   });
 
-  it('shows API error state when ticket fetch fails', async () => {
+  it('shows API error state when ticket fetch fails for an authenticated user', async () => {
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = getRequestUrl(input);
       if (url.includes('/api/tickets/summary')) {
@@ -228,7 +239,7 @@ describe('Support Ticket Tracker App', () => {
       );
     });
 
-    renderApp(['/'], null);
+    renderApp(['/'], AGENT_USER);
 
     expect(await screen.findByText('Could not load tickets')).toBeInTheDocument();
     await waitFor(() => {

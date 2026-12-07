@@ -14,7 +14,7 @@ export function App() {
 
   const handleLogout = async () => {
     await logout();
-    void navigate('/');
+    void navigate('/login');
   };
 
   return (
@@ -27,33 +27,36 @@ export function App() {
               <h1>Support Ticket Tracker</h1>
             </Link>
 
-            <nav className="main-nav" aria-label="Main navigation">
-              <NavLink
-                to="/"
-                end
-                className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}
-              >
-                Tickets
-              </NavLink>
+            {isAuthenticated && (
+              <nav className="main-nav" aria-label="Main navigation">
+                {canManageTickets && (
+                  <>
+                    <NavLink
+                      to="/"
+                      end
+                      className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}
+                    >
+                      Tickets
+                    </NavLink>
+                    <NavLink
+                      to="/tickets/new"
+                      className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}
+                    >
+                      New Ticket
+                    </NavLink>
+                  </>
+                )}
 
-              {canManageTickets && (
-                <NavLink
-                  to="/tickets/new"
-                  className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}
-                >
-                  New Ticket
-                </NavLink>
-              )}
-
-              {isAdmin && (
-                <NavLink
-                  to="/admin"
-                  className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}
-                >
-                  Admin
-                </NavLink>
-              )}
-            </nav>
+                {isAdmin && (
+                  <NavLink
+                    to="/admin"
+                    className={({ isActive }) => `nav-link ${isActive ? 'nav-link--active' : ''}`}
+                  >
+                    Admin
+                  </NavLink>
+                )}
+              </nav>
+            )}
           </div>
 
           <div className="header-auth">
@@ -74,14 +77,9 @@ export function App() {
                 </button>
               </>
             ) : (
-              <>
-                <Link to="/login" className="btn btn-secondary btn-sm">
-                  Sign In
-                </Link>
-                <Link to="/register" className="btn btn-primary btn-sm">
-                  Register
-                </Link>
-              </>
+              <Link to="/login" className="btn btn-primary btn-sm">
+                Sign In
+              </Link>
             )}
           </div>
         </div>
@@ -89,15 +87,29 @@ export function App() {
 
       <main className="container main-content">
         <Routes>
-          <Route path="/" element={<TicketBoardPage />} />
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/register" element={<RegisterPage />} />
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute allowedRoles={['Admin', 'Agent']}>
+                <TicketBoardPage />
+              </ProtectedRoute>
+            }
+          />
           <Route
             path="/tickets/new"
             element={
               <ProtectedRoute allowedRoles={['Admin', 'Agent']}>
                 <NewTicketPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/register"
+            element={
+              <ProtectedRoute allowedRoles={['Admin']}>
+                <RegisterPage />
               </ProtectedRoute>
             }
           />

@@ -1,6 +1,6 @@
 using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Microsoft.AspNetCore.Mvc.Testing;
 using TicketTracker.Api.Controllers;
 using TicketTracker.Api.Domain;
 using TicketTracker.Api.DTOs;
@@ -15,28 +15,41 @@ public sealed class AuthAndSecurityIntegrationTests(TestWebApplicationFactory fa
     public Task DisposeAsync() => Task.CompletedTask;
 
     [Fact]
-    public async Task Register_AlwaysAssignsAgentRole_IgnoringMassAssignedRoleField()
+    public async Task Register_RequiresAdminRole_ForbidsAnonymousAndAgent()
     {
-        using var client = factory.CreateClient();
-
-        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        using var anonymousClient = factory.CreateClient();
+        var anonResp = await anonymousClient.PostAsJsonAsync("/api/auth/register", new
         {
             full_name = "Alice Agent",
             email = "alice@test.local",
-            password = "Strong#Password123!",
-            role = "Admin",
-            roles = new[] { "Admin" }
+            password = "Strong#Password123!"
         });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonResp.StatusCode);
 
-        Assert.Equal(HttpStatusCode.Created, response.StatusCode);
-        var auth = await response.Content.ReadFromJsonAsync<AuthResponseDto>(TestWebApplicationFactory.JsonOptions);
-        Assert.NotNull(auth);
-        Assert.Equal([AppRoles.Agent], auth.User.Roles);
+        var (agentClient, _) = await factory.RegisterAgentClientAsync("existing@test.local");
+        var agentResp = await agentClient.PostAsJsonAsync("/api/auth/register", new
+        {
+            full_name = "Bob Agent",
+            email = "bob@test.local",
+            password = "Strong#Password123!"
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, agentResp.StatusCode);
 
-        var meClient = factory.CreateClient();
-        meClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
-        var meResp = await meClient.GetAsync("/api/auth/me");
-        Assert.Equal(HttpStatusCode.OK, meResp.StatusCode);
+        using var adminClient = await factory.CreateAdminClientAsync();
+        var adminResp = await adminClient.PostAsJsonAsync("/api/auth/register", new
+        {
+            full_name = "Carol Agent",
+            email = "carol@test.local",
+            password = "Strong#Password123!",
+            role = AppRoles.Agent
+        });
+        Assert.Equal(HttpStatusCode.Created, adminResp.StatusCode);
+        Assert.Null(ExtractRefreshCookie(adminResp));
+
+        var created = await adminResp.Content.ReadFromJsonAsync<AdminUserDto>(TestWebApplicationFactory.JsonOptions);
+        Assert.NotNull(created);
+        Assert.Equal("carol@test.local", created.Email);
+        Assert.Equal([AppRoles.Agent], created.Roles);
     }
 
     [Fact]
@@ -66,18 +79,17 @@ public sealed class AuthAndSecurityIntegrationTests(TestWebApplicationFactory fa
     [Fact]
     public async Task RefreshToken_RotatesOnUse_AndRevokesFamilyOnReuseAttack()
     {
-        using var client = factory.CreateClient(
-            new Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactoryClientOptions { HandleCookies = false });
+        await factory.RegisterAgentClientAsync("rotate@test.local", "Valid#Password123!", "Rotation User");
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
 
-        var regResp = await client.PostAsJsonAsync("/api/auth/register", new
+        var loginResp = await client.PostAsJsonAsync("/api/auth/login", new
         {
-            full_name = "Rotation User",
             email = "rotate@test.local",
             password = "Valid#Password123!"
         });
-        regResp.EnsureSuccessStatusCode();
+        loginResp.EnsureSuccessStatusCode();
 
-        var initialCookie = ExtractRefreshCookie(regResp);
+        var initialCookie = ExtractRefreshCookie(loginResp);
         Assert.False(string.IsNullOrWhiteSpace(initialCookie));
 
         // 1. Legitimate refresh rotates the cookie
@@ -109,14 +121,12 @@ public sealed class AuthAndSecurityIntegrationTests(TestWebApplicationFactory fa
         var (agentClient, agentAuth) = await factory.RegisterAgentClientAsync("staff@test.local");
         using var adminClient = await factory.CreateAdminClientAsync();
 
-        // Agent cannot access admin endpoints
         var forbiddenUsersResp = await agentClient.GetAsync("/api/admin/users");
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenUsersResp.StatusCode);
 
         var forbiddenPurgeResp = await agentClient.DeleteAsync("/api/admin/tickets/closed");
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenPurgeResp.StatusCode);
 
-        // Agent creates a closed ticket
         var createResp = await agentClient.PostAsJsonAsync("/api/tickets", new
         {
             title = "Closed incident",
@@ -125,7 +135,6 @@ public sealed class AuthAndSecurityIntegrationTests(TestWebApplicationFactory fa
         });
         createResp.EnsureSuccessStatusCode();
 
-        // Admin lists users, promotes agent, and purges closed tickets
         var usersResp = await adminClient.GetAsync("/api/admin/users");
         Assert.Equal(HttpStatusCode.OK, usersResp.StatusCode);
         var users = await usersResp.Content.ReadFromJsonAsync<List<AdminUserDto>>(TestWebApplicationFactory.JsonOptions);

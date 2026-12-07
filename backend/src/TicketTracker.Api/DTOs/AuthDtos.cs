@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
+using TicketTracker.Api.Domain;
 
 namespace TicketTracker.Api.DTOs;
 
@@ -21,11 +22,21 @@ public sealed class RegisterRequest : IValidatableObject
     [JsonPropertyName("password")]
     public string Password { get; init; } = string.Empty;
 
+    [JsonPropertyName("role")]
+    public string? Role { get; init; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (!string.IsNullOrEmpty(FullName) && string.IsNullOrWhiteSpace(FullName))
         {
             yield return new ValidationResult("Full name cannot be whitespace only.", [nameof(FullName)]);
+        }
+
+        if (!string.IsNullOrWhiteSpace(Role) && !AppRoles.All.Contains(Role, StringComparer.Ordinal))
+        {
+            yield return new ValidationResult(
+                $"Role must be one of: {string.Join(", ", AppRoles.All)}.",
+                [nameof(Role)]);
         }
     }
 }

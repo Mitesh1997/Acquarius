@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { ApiError } from '../api/ticketApi';
 import { useAuth } from '../auth/AuthContext';
 
@@ -50,7 +50,7 @@ export function LoginPage() {
     <section className="card auth-card" aria-label="Sign in">
       <div className="section-header">
         <h2>Sign In</h2>
-        <p className="muted-text">Sign in to manage support tickets.</p>
+        <p className="muted-text">Sign in to view and manage support tickets.</p>
       </div>
 
       {error && (
@@ -94,7 +94,7 @@ export function LoginPage() {
       </form>
 
       <p className="muted-text auth-footer">
-        Need an agent account? <Link to="/register">Register here</Link>
+        Accounts are provisioned by an administrator.
       </p>
     </section>
   );

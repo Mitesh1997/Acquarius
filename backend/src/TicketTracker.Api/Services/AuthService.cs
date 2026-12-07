@@ -16,9 +16,14 @@ public sealed record AuthOperationResult(
     IReadOnlyDictionary<string, string[]>? ValidationErrors = null,
     bool IsLockedOut = false);
 
+public sealed record AdminCreateUserResult(
+    bool Succeeded,
+    AdminUserDto? User = null,
+    IReadOnlyDictionary<string, string[]>? ValidationErrors = null);
+
 public interface IAuthService
 {
-    Task<AuthOperationResult> RegisterAsync(RegisterRequest request, string? ipAddress, CancellationToken cancellationToken = default);
+    Task<AdminCreateUserResult> RegisterUserByAdminAsync(RegisterRequest request, string actingAdminUserId, CancellationToken cancellationToken = default);
     Task<AuthOperationResult> LoginAsync(LoginRequest request, string? ipAddress, CancellationToken cancellationToken = default);
     Task<AuthIssueResult?> RefreshAsync(string rawRefreshToken, string? ipAddress, CancellationToken cancellationToken = default);
     Task LogoutAsync(string rawRefreshToken, CancellationToken cancellationToken = default);
@@ -36,18 +41,19 @@ public sealed class AuthService(
 {
     private readonly JwtOptions _jwtOptions = jwtOptions.Value;
 
-    public async Task<AuthOperationResult> RegisterAsync(
+    public async Task<AdminCreateUserResult> RegisterUserByAdminAsync(
         RegisterRequest request,
-        string? ipAddress,
+        string actingAdminUserId,
         CancellationToken cancellationToken = default)
     {
         var normalizedEmail = InputSanitizer.SanitizeText(request.Email).ToLowerInvariant();
         var cleanFullName = InputSanitizer.SanitizeText(request.FullName);
+        var assignedRole = string.IsNullOrWhiteSpace(request.Role) ? AppRoles.Agent : request.Role;
 
         var existingUser = await userManager.FindByEmailAsync(normalizedEmail);
         if (existingUser is not null)
         {
-            return new AuthOperationResult(
+            return new AdminCreateUserResult(
                 Succeeded: false,
                 ValidationErrors: new Dictionary<string, string[]>
                 {
@@ -55,29 +61,37 @@ public sealed class AuthService(
                 });
         }
 
+        var utcNow = timeProvider.GetUtcNow().UtcDateTime;
         var user = new ApplicationUser
         {
             UserName = normalizedEmail,
             Email = normalizedEmail,
             FullName = cleanFullName,
             EmailConfirmed = true,
-            CreatedAt = timeProvider.GetUtcNow().UtcDateTime
+            CreatedAt = utcNow
         };
 
         var createResult = await userManager.CreateAsync(user, request.Password);
         if (!createResult.Succeeded)
         {
-            return new AuthOperationResult(
+            return new AdminCreateUserResult(
                 Succeeded: false,
                 ValidationErrors: MapIdentityErrors(createResult.Errors));
         }
 
-        // Public registration always assigns the least-privilege Agent role (never Admin).
-        await userManager.AddToRoleAsync(user, AppRoles.Agent);
-        logger.LogInformation("Registered new Agent user {UserId}.", user.Id);
+        await userManager.AddToRoleAsync(user, assignedRole);
+        logger.LogInformation("Admin {AdminUserId} registered new {Role} user {UserId}.",
+            actingAdminUserId, assignedRole, user.Id);
 
-        var issued = await IssueSessionAsync(user, [AppRoles.Agent], ipAddress, familyId: null, cancellationToken);
-        return new AuthOperationResult(Succeeded: true, Auth: issued);
+        return new AdminCreateUserResult(
+            Succeeded: true,
+            User: new AdminUserDto(
+                user.Id,
+                user.Email ?? string.Empty,
+                user.FullName,
+                [assignedRole],
+                user.CreatedAt,
+                user.LockoutEnd));
     }
 
     public async Task<AuthOperationResult> LoginAsync(

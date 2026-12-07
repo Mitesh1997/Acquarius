@@ -2,6 +2,7 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using TicketTracker.Api.Domain;
 using TicketTracker.Api.DTOs;
 using TicketTracker.Api.Services;
 
@@ -17,17 +18,19 @@ public sealed class AuthController(
     public const string RefreshCookieName = "tt_refresh";
 
     [HttpPost("register")]
-    [AllowAnonymous]
-    [EnableRateLimiting("auth")]
-    [ProducesResponseType(typeof(AuthResponseDto), StatusCodes.Status201Created)]
+    [Authorize(Roles = AppRoles.Admin)]
+    [EnableRateLimiting("write")]
+    [ProducesResponseType(typeof(AdminUserDto), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
-    public async Task<ActionResult<AuthResponseDto>> Register(
+    public async Task<ActionResult<AdminUserDto>> Register(
         [FromBody] RegisterRequest request,
         CancellationToken cancellationToken)
     {
-        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
-        var result = await authService.RegisterAsync(request, ipAddress, cancellationToken);
+        var actingAdminId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+        var result = await authService.RegisterUserByAdminAsync(request, actingAdminId, cancellationToken);
 
         if (!result.Succeeded)
         {
@@ -44,8 +47,8 @@ public sealed class AuthController(
             return ValidationProblem(ModelState);
         }
 
-        SetRefreshCookie(result.Auth!.RefreshTokenRaw, result.Auth.RefreshTokenExpiresAtUtc);
-        return CreatedAtAction(nameof(Me), result.Auth.Response);
+        // Do not overwrite the acting Admin's refresh cookie when provisioning another user.
+        return StatusCode(StatusCodes.Status201Created, result.User);
     }
 
     [HttpPost("login")]

@@ -122,13 +122,19 @@ public sealed class TestWebApplicationFactory : WebApplicationFactory<Program>, 
         string password = "Agent#Password123!",
         string fullName = "Test Agent")
     {
-        var client = CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
-        var registerResp = await client.PostAsJsonAsync(
+        using var adminClient = await CreateAdminClientAsync();
+        var registerResp = await adminClient.PostAsJsonAsync(
             "/api/auth/register",
-            new { full_name = fullName, email, password });
+            new { full_name = fullName, email, password, role = "Agent" });
         registerResp.EnsureSuccessStatusCode();
-        var auth = (await registerResp.Content.ReadFromJsonAsync<AuthResponseDto>(JsonOptions))!;
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
-        return (client, auth);
+
+        var agentClient = CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        var loginResp = await agentClient.PostAsJsonAsync(
+            "/api/auth/login",
+            new { email, password });
+        loginResp.EnsureSuccessStatusCode();
+        var auth = (await loginResp.Content.ReadFromJsonAsync<AuthResponseDto>(JsonOptions))!;
+        agentClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return (agentClient, auth);
     }
 }
