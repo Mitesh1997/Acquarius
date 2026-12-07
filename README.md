@@ -80,7 +80,7 @@ flowchart LR
 | `ConnectionStrings__DefaultConnection` | SQL Server connection string | `Server=localhost;Database=TicketTrackerDb;Trusted_Connection=True;TrustServerCertificate=True;` |
 | `Cors__AllowedOrigins__0` | Allowed frontend origin(s) | `http://localhost:5173`, `http://localhost:3000` |
 | `Swagger__Enabled` | Expose `/swagger` outside Development | `true` |
-| `Database__ApplyMigrationsOnStartup` | Run `MigrateAsync()` on boot (used in Docker) | `false` |
+| `Database__ApplyMigrationsOnStartup` | Run `MigrateAsync()` on boot (`true` in `appsettings.Development.json` and Docker) | `false` (`appsettings.json`) |
 
 ### Frontend (`frontend/.env.example`)
 
