@@ -218,11 +218,3 @@ All payloads use `snake_case` fields and enums (`open`, `in_progress`, `closed`;
 1. **Closed Support Portal & Admin Provisioning:** Every ticket endpoint (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`) requires an authenticated `Agent` or `Admin` JWT, and new user registration (`POST /api/auth/register`) is restricted strictly to `Admin` users. Initial Admin bootstrap uses `SeedAdmin` configuration outside source code.
 2. **In-Memory Access Token + `HttpOnly` Refresh Cookie:** Avoids `localStorage` XSS exposure while retaining seamless page-reload persistence via silent refresh (`POST /api/auth/refresh`) over same-origin Vite/Nginx proxying (`SameSite=Strict`).
 3. **Testing Provider:** Integration tests use EF Core SQLite (`:memory:`) with real relational SQL and full ASP.NET Core Identity + JWT + RateLimiter pipelines so CI runs without requiring a live SQL Server daemon.
-
-
-
-<!-- 
-Temp ID Pass for Admin
-email:admin@tickettracker.loca
-pass:Admin#Local123!
- -->
