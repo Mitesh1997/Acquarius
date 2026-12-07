@@ -38,3 +38,13 @@ export interface AdminUser {
 export interface PurgeClosedTicketsResult {
   deleted_count: number;
 }
+
+export interface AssigneeTicketStatusSummary {
+  user_id: string | null;
+  full_name: string;
+  email: string | null;
+  open: number;
+  in_progress: number;
+  closed: number;
+  total: number;
+}

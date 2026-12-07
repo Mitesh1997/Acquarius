@@ -1,14 +1,22 @@
 import { useEffect } from 'react';
 import { TicketForm, type TicketFormValues } from './TicketForm';
-import type { Ticket } from '../types/ticket';
+import type { AssigneeOption, Ticket } from '../types/ticket';
 
 interface TicketModalProps {
   ticket: Ticket | null;
+  canAssign: boolean;
+  assignees: readonly AssigneeOption[];
   onClose: () => void;
   onSave: (id: number, values: TicketFormValues) => Promise<void>;
 }
 
-export function TicketModal({ ticket, onClose, onSave }: TicketModalProps) {
+export function TicketModal({
+  ticket,
+  canAssign,
+  assignees,
+  onClose,
+  onSave,
+}: TicketModalProps) {
   useEffect(() => {
     if (!ticket) return;
 
@@ -53,16 +61,20 @@ export function TicketModal({ ticket, onClose, onSave }: TicketModalProps) {
         <div className="ticket-meta-strip">
           <span>Created: {new Date(ticket.created_at).toLocaleString()}</span>
           <span>Updated: {new Date(ticket.updated_at).toLocaleString()}</span>
+          <span>Assignee: {ticket.assigned_to_name ?? 'Unassigned'}</span>
         </div>
 
         <TicketForm
           key={ticket.id}
           mode="edit"
+          canAssign={canAssign}
+          assignees={assignees}
           initialValues={{
             title: ticket.title,
             description: ticket.description ?? '',
             status: ticket.status,
             priority: ticket.priority,
+            assignedToUserId: ticket.assigned_to_user_id,
           }}
           submitLabel="Save Changes"
           onSubmit={(values) => onSave(ticket.id, values)}

@@ -3,6 +3,7 @@ import {
   STATUS_LABELS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
+  type AssigneeOption,
   type TicketPriority,
   type TicketStatus,
 } from '../types/ticket';
@@ -10,9 +11,12 @@ import {
 interface TicketFiltersProps {
   status?: TicketStatus;
   priority?: TicketPriority;
+  assignedToUserId?: string;
+  assignees: readonly AssigneeOption[];
   search: string;
   onStatusChange: (status?: TicketStatus) => void;
   onPriorityChange: (priority?: TicketPriority) => void;
+  onAssigneeChange: (assignedToUserId?: string) => void;
   onSearchChange: (search: string) => void;
   onReset: () => void;
 }
@@ -20,13 +24,18 @@ interface TicketFiltersProps {
 export function TicketFilters({
   status,
   priority,
+  assignedToUserId,
+  assignees,
   search,
   onStatusChange,
   onPriorityChange,
+  onAssigneeChange,
   onSearchChange,
   onReset,
 }: TicketFiltersProps) {
-  const hasActiveFilters = Boolean(status || priority || search.trim().length > 0);
+  const hasActiveFilters = Boolean(
+    status || priority || assignedToUserId || search.trim().length > 0,
+  );
 
   return (
     <div className="filters-bar" role="search" aria-label="Filter tickets">
@@ -86,6 +95,31 @@ export function TicketFilters({
             ))}
           </select>
         </div>
+
+        {assignees.length > 0 && (
+          <div>
+            <label htmlFor="ticket-assignee-filter" className="sr-only">
+              Filter by assignee
+            </label>
+            <select
+              id="ticket-assignee-filter"
+              value={assignedToUserId ?? ''}
+              onChange={(e) =>
+                onAssigneeChange(e.target.value ? e.target.value : undefined)
+              }
+              className="filter-select"
+              aria-label="Filter by assignee"
+            >
+              <option value="">All Assignees</option>
+              <option value="unassigned">Unassigned</option>
+              {assignees.map((user) => (
+                <option key={user.id} value={user.id}>
+                  {user.full_name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {hasActiveFilters && (
           <button type="button" className="btn btn-ghost" onClick={onReset}>

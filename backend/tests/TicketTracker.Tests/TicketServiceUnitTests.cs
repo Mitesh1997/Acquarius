@@ -34,11 +34,13 @@ public sealed class TicketServiceUnitTests : IAsyncLifetime
     [Fact]
     public async Task CreateAndUpdate_ManageTimestampsAndWhitespaceDeterministically()
     {
-        var created = await _service.CreateAsync(new CreateTicketRequest
+        var createResult = await _service.CreateAsync(new CreateTicketRequest
         {
             Title = "  API rate limit  ",
             Description = "   "
         });
+        Assert.True(createResult.AssigneeValid);
+        var created = createResult.Ticket!;
 
         Assert.Equal("API rate limit", created.Title);
         Assert.Null(created.Description);

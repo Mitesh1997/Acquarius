@@ -16,6 +16,8 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             t.Description,
             t.Status,
             t.Priority,
+            t.AssignedToUserId,
+            t.AssignedToUser != null ? t.AssignedToUser.FullName : null,
             t.CreatedByUserId,
             t.UpdatedByUserId,
             t.CreatedAt,
@@ -35,6 +37,14 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
         if (query.Priority.HasValue)
         {
             ticketsQuery = ticketsQuery.Where(t => t.Priority == query.Priority.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.AssignedToUserId))
+        {
+            var trimmedAssignee = query.AssignedToUserId.Trim();
+            ticketsQuery = string.Equals(trimmedAssignee, "unassigned", StringComparison.OrdinalIgnoreCase)
+                ? ticketsQuery.Where(t => t.AssignedToUserId == null)
+                : ticketsQuery.Where(t => t.AssignedToUserId == trimmedAssignee);
         }
 
         if (!string.IsNullOrWhiteSpace(query.Search))
@@ -78,11 +88,32 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<TicketDto> CreateAsync(
+    public async Task<TicketMutationResult> CreateAsync(
         CreateTicketRequest request,
         string? actingUserId = null,
+        bool canAssign = false,
         CancellationToken cancellationToken = default)
     {
+        string? resolvedAssigneeId = null;
+        string? assigneeName = null;
+
+        if (canAssign && !string.IsNullOrWhiteSpace(request.AssignedToUserId))
+        {
+            var assignee = await db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == request.AssignedToUserId.Trim())
+                .Select(u => new { u.Id, u.FullName })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (assignee is null)
+            {
+                return new TicketMutationResult(Found: true, AssigneeValid: false);
+            }
+
+            resolvedAssigneeId = assignee.Id;
+            assigneeName = assignee.FullName;
+        }
+
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var ticket = new Ticket
         {
@@ -90,6 +121,7 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             Description = NormalizeDescription(request.Description),
             Status = request.Status ?? TicketStatus.Open,
             Priority = request.Priority ?? TicketPriority.Medium,
+            AssignedToUserId = resolvedAssigneeId,
             CreatedByUserId = actingUserId,
             UpdatedByUserId = actingUserId,
             CreatedAt = now,
@@ -99,19 +131,50 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
         db.Tickets.Add(ticket);
         await db.SaveChangesAsync(cancellationToken);
 
-        return MapToDto(ticket);
+        return new TicketMutationResult(Found: true, AssigneeValid: true, Ticket: MapToDto(ticket, assigneeName));
     }
 
-    public async Task<TicketDto?> UpdateAsync(
+    public async Task<TicketMutationResult> UpdateAsync(
         int id,
         UpdateTicketRequest request,
         string? actingUserId = null,
+        bool canAssign = false,
         CancellationToken cancellationToken = default)
     {
-        var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var ticket = await db.Tickets
+            .Include(t => t.AssignedToUser)
+            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+
         if (ticket is null)
         {
-            return null;
+            return new TicketMutationResult(Found: false, AssigneeValid: true);
+        }
+
+        string? assigneeName = ticket.AssignedToUser?.FullName;
+        if (canAssign)
+        {
+            if (string.IsNullOrWhiteSpace(request.AssignedToUserId))
+            {
+                ticket.AssignedToUserId = null;
+                assigneeName = null;
+            }
+            else
+            {
+                var targetId = request.AssignedToUserId.Trim();
+                var assignee = await db.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == targetId)
+                    .Select(u => new { u.Id, u.FullName })
+                    .FirstOrDefaultAsync(cancellationToken);
+
+                if (assignee is null)
+                {
+                    return new TicketMutationResult(Found: true, AssigneeValid: false);
+                }
+
+                ticket.AssignedToUserId = assignee.Id;
+                assigneeName = assignee.FullName;
+            }
         }
 
         ticket.Title = InputSanitizer.SanitizeText(request.Title);
@@ -123,7 +186,7 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
 
         await db.SaveChangesAsync(cancellationToken);
 
-        return MapToDto(ticket);
+        return new TicketMutationResult(Found: true, AssigneeValid: true, Ticket: MapToDto(ticket, assigneeName));
     }
 
     public async Task<TicketDto?> UpdateStatusAsync(
@@ -132,7 +195,9 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
         string? actingUserId = null,
         CancellationToken cancellationToken = default)
     {
-        var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        var ticket = await db.Tickets
+            .Include(t => t.AssignedToUser)
+            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (ticket is null)
         {
             return null;
@@ -146,7 +211,49 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return MapToDto(ticket);
+        return MapToDto(ticket, ticket.AssignedToUser?.FullName);
+    }
+
+    public async Task<TicketMutationResult> AssignAsync(
+        int id,
+        string? assignedToUserId,
+        string actingUserId,
+        CancellationToken cancellationToken = default)
+    {
+        var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        if (ticket is null)
+        {
+            return new TicketMutationResult(Found: false, AssigneeValid: true);
+        }
+
+        string? assigneeName = null;
+        if (string.IsNullOrWhiteSpace(assignedToUserId))
+        {
+            ticket.AssignedToUserId = null;
+        }
+        else
+        {
+            var targetId = assignedToUserId.Trim();
+            var assignee = await db.Users
+                .AsNoTracking()
+                .Where(u => u.Id == targetId)
+                .Select(u => new { u.Id, u.FullName })
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (assignee is null)
+            {
+                return new TicketMutationResult(Found: true, AssigneeValid: false);
+            }
+
+            ticket.AssignedToUserId = assignee.Id;
+            assigneeName = assignee.FullName;
+        }
+
+        ticket.UpdatedByUserId = actingUserId;
+        ticket.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
+        await db.SaveChangesAsync(cancellationToken);
+
+        return new TicketMutationResult(Found: true, AssigneeValid: true, Ticket: MapToDto(ticket, assigneeName));
     }
 
     public async Task<bool> DeleteAsync(int id, CancellationToken cancellationToken = default)
@@ -193,13 +300,47 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
                 High: priorityLookup.GetValueOrDefault(TicketPriority.High)));
     }
 
-    private static TicketDto MapToDto(Ticket ticket) =>
+    public async Task<IReadOnlyList<AssigneeOptionDto>> GetAssigneesAsync(CancellationToken cancellationToken = default)
+    {
+        var users = await db.Users
+            .AsNoTracking()
+            .OrderBy(u => u.FullName)
+            .Select(u => new
+            {
+                u.Id,
+                u.FullName,
+                Email = u.Email ?? string.Empty
+            })
+            .ToListAsync(cancellationToken);
+
+        var userRoles = await (
+            from ur in db.UserRoles.AsNoTracking()
+            join r in db.Roles.AsNoTracking() on ur.RoleId equals r.Id
+            select new { ur.UserId, RoleName = r.Name ?? string.Empty }
+        ).ToListAsync(cancellationToken);
+
+        var roleLookup = userRoles
+            .GroupBy(x => x.UserId)
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)g.Select(x => x.RoleName).ToList());
+
+        return users
+            .Select(u => new AssigneeOptionDto(
+                u.Id,
+                u.FullName,
+                u.Email,
+                roleLookup.GetValueOrDefault(u.Id, [])))
+            .ToList();
+    }
+
+    private static TicketDto MapToDto(Ticket ticket, string? assignedToName) =>
         new(
             ticket.Id,
             ticket.Title,
             ticket.Description,
             ticket.Status,
             ticket.Priority,
+            ticket.AssignedToUserId,
+            assignedToName,
             ticket.CreatedByUserId,
             ticket.UpdatedByUserId,
             ticket.CreatedAt,

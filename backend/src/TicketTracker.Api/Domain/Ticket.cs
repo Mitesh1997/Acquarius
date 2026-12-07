@@ -15,6 +15,10 @@ public class Ticket
 
     public TicketPriority Priority { get; set; } = TicketPriority.Medium;
 
+    public string? AssignedToUserId { get; set; }
+
+    public ApplicationUser? AssignedToUser { get; set; }
+
     public string? CreatedByUserId { get; set; }
 
     public string? UpdatedByUserId { get; set; }

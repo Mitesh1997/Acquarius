@@ -46,6 +46,14 @@ public sealed class TicketConfiguration : IEntityTypeConfiguration<Ticket>
             .HasMaxLength(20)
             .HasConversion(priorityConverter);
 
+        builder.Property(t => t.AssignedToUserId)
+            .HasMaxLength(450);
+
+        builder.HasOne(t => t.AssignedToUser)
+            .WithMany()
+            .HasForeignKey(t => t.AssignedToUserId)
+            .OnDelete(DeleteBehavior.SetNull);
+
         builder.Property(t => t.CreatedByUserId)
             .HasMaxLength(450);
 
@@ -69,6 +77,9 @@ public sealed class TicketConfiguration : IEntityTypeConfiguration<Ticket>
 
         builder.HasIndex(t => t.CreatedAt)
             .HasDatabaseName("IX_Tickets_CreatedAt");
+
+        builder.HasIndex(t => t.AssignedToUserId)
+            .HasDatabaseName("IX_Tickets_AssignedToUserId");
     }
 
     private static TicketStatus ParseStatusOrThrow(string value) =>

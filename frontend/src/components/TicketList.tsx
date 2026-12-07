@@ -2,6 +2,7 @@ import {
   PRIORITY_LABELS,
   STATUS_LABELS,
   TICKET_STATUSES,
+  type AssigneeOption,
   type PagedResult,
   type Ticket,
   type TicketStatus,
@@ -14,9 +15,12 @@ interface TicketListProps {
   updatingTicketId: number | null;
   hasActiveFilters: boolean;
   canManageTickets: boolean;
+  canAssignTickets: boolean;
+  assignees: readonly AssigneeOption[];
   onRetry: () => void;
   onResetFilters: () => void;
   onStatusChange: (ticketId: number, status: TicketStatus) => void;
+  onAssigneeChange: (ticketId: number, assignedToUserId: string | null) => void;
   onEdit: (ticket: Ticket) => void;
   onRequestDelete: (ticket: Ticket) => void;
   onPageChange: (page: number) => void;
@@ -38,9 +42,12 @@ export function TicketList({
   updatingTicketId,
   hasActiveFilters,
   canManageTickets,
+  canAssignTickets,
+  assignees,
   onRetry,
   onResetFilters,
   onStatusChange,
+  onAssigneeChange,
   onEdit,
   onRequestDelete,
   onPageChange,
@@ -76,9 +83,7 @@ export function TicketList({
         <p className="muted-text">
           {hasActiveFilters
             ? 'Try adjusting your search term or status filter.'
-            : canManageTickets
-              ? 'Create your first support ticket using the form above.'
-              : 'Sign in to create or manage support tickets.'}
+            : 'Create your first support ticket using the form above.'}
         </p>
         {hasActiveFilters && (
           <button type="button" className="btn btn-secondary" onClick={onResetFilters}>
@@ -104,6 +109,7 @@ export function TicketList({
               <th>Ticket</th>
               <th>Priority</th>
               <th>Status</th>
+              <th>Assigned To</th>
               <th>Created</th>
               {canManageTickets && <th className="actions-col">Actions</th>}
             </tr>
@@ -155,6 +161,30 @@ export function TicketList({
                     ) : (
                       <span className={`badge badge--status-${ticket.status}`}>
                         {STATUS_LABELS[ticket.status]}
+                      </span>
+                    )}
+                  </td>
+                  <td>
+                    {canAssignTickets ? (
+                      <select
+                        aria-label={`Assignee for ticket ${ticket.id}`}
+                        className="filter-select"
+                        value={ticket.assigned_to_user_id ?? ''}
+                        disabled={isUpdating}
+                        onChange={(e) =>
+                          onAssigneeChange(ticket.id, e.target.value ? e.target.value : null)
+                        }
+                      >
+                        <option value="">Unassigned</option>
+                        {assignees.map((user) => (
+                          <option key={user.id} value={user.id}>
+                            {user.full_name}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="muted-text">
+                        {ticket.assigned_to_name ?? 'Unassigned'}
                       </span>
                     )}
                   </td>
@@ -235,6 +265,29 @@ export function TicketList({
                 ) : (
                   <span className={`badge badge--status-${ticket.status}`}>
                     {STATUS_LABELS[ticket.status]}
+                  </span>
+                )}
+
+                {canAssignTickets ? (
+                  <select
+                    aria-label={`Mobile assignee for ticket ${ticket.id}`}
+                    className="filter-select"
+                    value={ticket.assigned_to_user_id ?? ''}
+                    disabled={isUpdating}
+                    onChange={(e) =>
+                      onAssigneeChange(ticket.id, e.target.value ? e.target.value : null)
+                    }
+                  >
+                    <option value="">Unassigned</option>
+                    {assignees.map((user) => (
+                      <option key={user.id} value={user.id}>
+                        {user.full_name}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className="muted-text">
+                    Assignee: {ticket.assigned_to_name ?? 'Unassigned'}
                   </span>
                 )}
 

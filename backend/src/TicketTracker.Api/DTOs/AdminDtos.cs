@@ -31,3 +31,12 @@ public sealed class UpdateUserRoleRequest : IValidatableObject
 
 public sealed record PurgeClosedTicketsResultDto(
     [property: JsonPropertyName("deleted_count")] int DeletedCount);
+
+public sealed record AssigneeTicketStatusSummaryDto(
+    [property: JsonPropertyName("user_id")] string? UserId,
+    [property: JsonPropertyName("full_name")] string FullName,
+    [property: JsonPropertyName("email")] string? Email,
+    [property: JsonPropertyName("open")] int Open,
+    [property: JsonPropertyName("in_progress")] int InProgress,
+    [property: JsonPropertyName("closed")] int Closed,
+    [property: JsonPropertyName("total")] int Total);

@@ -292,6 +292,10 @@ namespace TicketTracker.Api.Data.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("AssignedToUserId")
+                        .HasMaxLength(450)
+                        .HasColumnType("nvarchar(450)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
@@ -326,6 +330,9 @@ namespace TicketTracker.Api.Data.Migrations
                         .HasColumnType("nvarchar(450)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AssignedToUserId")
+                        .HasDatabaseName("IX_Tickets_AssignedToUserId");
 
                     b.HasIndex("CreatedAt")
                         .HasDatabaseName("IX_Tickets_CreatedAt");
@@ -404,6 +411,16 @@ namespace TicketTracker.Api.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("TicketTracker.Api.Domain.Ticket", b =>
+                {
+                    b.HasOne("TicketTracker.Api.Domain.ApplicationUser", "AssignedToUser")
+                        .WithMany()
+                        .HasForeignKey("AssignedToUserId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("AssignedToUser");
                 });
 
             modelBuilder.Entity("TicketTracker.Api.Domain.ApplicationUser", b =>

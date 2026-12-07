@@ -22,10 +22,19 @@ export interface Ticket {
   description: string | null;
   status: TicketStatus;
   priority: TicketPriority;
+  assigned_to_user_id: string | null;
+  assigned_to_name: string | null;
   created_by_user_id?: string | null;
   updated_by_user_id?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+export interface AssigneeOption {
+  id: string;
+  full_name: string;
+  email: string;
+  roles: string[];
 }
 
 export interface PagedResult<T> {
@@ -47,6 +56,7 @@ export interface CreateTicketPayload {
   description?: string | null;
   status?: TicketStatus;
   priority?: TicketPriority;
+  assigned_to_user_id?: string | null;
 }
 
 export interface UpdateTicketPayload {
@@ -54,11 +64,13 @@ export interface UpdateTicketPayload {
   description: string | null;
   status: TicketStatus;
   priority: TicketPriority;
+  assigned_to_user_id?: string | null;
 }
 
 export interface TicketQueryParams {
   status?: TicketStatus;
   priority?: TicketPriority;
+  assignedToUserId?: string;
   search?: string;
   page?: number;
   pageSize?: number;

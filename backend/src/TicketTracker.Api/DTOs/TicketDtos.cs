@@ -10,10 +10,18 @@ public sealed record TicketDto(
     [property: JsonPropertyName("description")] string? Description,
     [property: JsonPropertyName("status")] TicketStatus Status,
     [property: JsonPropertyName("priority")] TicketPriority Priority,
+    [property: JsonPropertyName("assigned_to_user_id")] string? AssignedToUserId,
+    [property: JsonPropertyName("assigned_to_name")] string? AssignedToName,
     [property: JsonPropertyName("created_by_user_id")] string? CreatedByUserId,
     [property: JsonPropertyName("updated_by_user_id")] string? UpdatedByUserId,
     [property: JsonPropertyName("created_at")] DateTime CreatedAt,
     [property: JsonPropertyName("updated_at")] DateTime UpdatedAt);
+
+public sealed record AssigneeOptionDto(
+    [property: JsonPropertyName("id")] string Id,
+    [property: JsonPropertyName("full_name")] string FullName,
+    [property: JsonPropertyName("email")] string Email,
+    [property: JsonPropertyName("roles")] IReadOnlyList<string> Roles);
 
 public sealed class CreateTicketRequest : IValidatableObject
 {
@@ -31,6 +39,10 @@ public sealed class CreateTicketRequest : IValidatableObject
 
     [JsonPropertyName("priority")]
     public TicketPriority? Priority { get; init; }
+
+    [StringLength(450)]
+    [JsonPropertyName("assigned_to_user_id")]
+    public string? AssignedToUserId { get; init; }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
@@ -68,6 +80,10 @@ public sealed class UpdateTicketRequest : IValidatableObject
     [JsonPropertyName("priority")]
     public TicketPriority? Priority { get; init; }
 
+    [StringLength(450)]
+    [JsonPropertyName("assigned_to_user_id")]
+    public string? AssignedToUserId { get; init; }
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (!string.IsNullOrEmpty(Title) && string.IsNullOrWhiteSpace(Title))
@@ -86,11 +102,21 @@ public sealed class UpdateTicketStatusRequest
     public TicketStatus? Status { get; init; }
 }
 
+public sealed class AssignTicketRequest
+{
+    [StringLength(450)]
+    [JsonPropertyName("assigned_to_user_id")]
+    public string? AssignedToUserId { get; init; }
+}
+
 public sealed class TicketQueryParameters
 {
     public TicketStatus? Status { get; init; }
 
     public TicketPriority? Priority { get; init; }
+
+    [StringLength(450)]
+    public string? AssignedToUserId { get; init; }
 
     [StringLength(Ticket.TitleMaxLength, ErrorMessage = "Search query must not exceed 120 characters.")]
     public string? Search { get; init; }

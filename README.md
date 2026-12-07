@@ -193,12 +193,14 @@ All payloads use `snake_case` fields and enums (`open`, `in_progress`, `closed`;
 ### Ticket Endpoints
 | Method | Endpoint | Auth | Description |
 | :--- | :--- | :--- | :--- |
-| `GET` | `/api/tickets` | `Agent` / `Admin` | Paginated list supporting `?status=`, `?priority=`, `?search=`, `?page=1`, `?pageSize=10` |
+| `GET` | `/api/tickets` | `Agent` / `Admin` | Paginated list supporting `?status=`, `?priority=`, `?assignedToUserId=`, `?search=`, `?page=1`, `?pageSize=10` |
+| `GET` | `/api/tickets/assignees` | `Agent` / `Admin` | List registered users available for filtering/assignment |
 | `GET` | `/api/tickets/{id}` | `Agent` / `Admin` | View single ticket |
 | `GET` | `/api/tickets/summary` | `Agent` / `Admin` | SQL `GROUP BY` counts per status & priority |
-| `POST` | `/api/tickets` | `Agent` / `Admin` | Create ticket |
-| `PUT` | `/api/tickets/{id}` | `Agent` / `Admin` | Update ticket |
+| `POST` | `/api/tickets` | `Agent` / `Admin` | Create ticket (Admin may also set `assigned_to_user_id`) |
+| `PUT` | `/api/tickets/{id}` | `Agent` / `Admin` | Update ticket (Admin may also update `assigned_to_user_id`) |
 | `PATCH` | `/api/tickets/{id}/status` | `Agent` / `Admin` | Update ticket status |
+| `PATCH` | `/api/tickets/{id}/assign` | `Admin` | Assign or unassign a ticket to a user |
 | `DELETE` | `/api/tickets/{id}` | `Agent` / `Admin` | Delete ticket |
 
 ### Admin Endpoints
@@ -206,6 +208,7 @@ All payloads use `snake_case` fields and enums (`open`, `in_progress`, `closed`;
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/admin/users` | `Admin` | List registered users and roles |
 | `PUT` | `/api/admin/users/{userId}/role` | `Admin` | Assign `Agent` or `Admin` role |
+| `GET` | `/api/admin/tickets/status-by-assignee` | `Admin` | Ticket status breakdown (`open`, `in_progress`, `closed`) per user |
 | `DELETE` | `/api/admin/tickets/closed` | `Admin` | Bulk purge closed tickets |
 
 ---

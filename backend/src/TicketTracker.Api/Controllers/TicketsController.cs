@@ -35,6 +35,15 @@ public sealed class TicketsController(ITicketService ticketService) : Controller
         return Ok(summary);
     }
 
+    [HttpGet("assignees")]
+    [ProducesResponseType(typeof(IReadOnlyList<AssigneeOptionDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<IReadOnlyList<AssigneeOptionDto>>> GetAssignees(CancellationToken cancellationToken)
+    {
+        var assignees = await ticketService.GetAssigneesAsync(cancellationToken);
+        return Ok(assignees);
+    }
+
     [HttpGet("{id:int}")]
     [ProducesResponseType(typeof(TicketDto), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
@@ -51,7 +60,6 @@ public sealed class TicketsController(ITicketService ticketService) : Controller
     }
 
     [HttpPost]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Agent}")]
     [EnableRateLimiting("write")]
     [ProducesResponseType(typeof(TicketDto), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -61,13 +69,24 @@ public sealed class TicketsController(ITicketService ticketService) : Controller
         [FromBody] CreateTicketRequest request,
         CancellationToken cancellationToken)
     {
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        if (!isAdmin && !string.IsNullOrWhiteSpace(request.AssignedToUserId))
+        {
+            return Forbid();
+        }
+
         var actingUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var created = await ticketService.CreateAsync(request, actingUserId, cancellationToken);
-        return CreatedAtAction(nameof(GetById), new { id = created.Id }, created);
+        var result = await ticketService.CreateAsync(request, actingUserId, canAssign: isAdmin, cancellationToken);
+        if (!result.AssigneeValid)
+        {
+            ModelState.AddModelError(nameof(request.AssignedToUserId), "Selected assignee user does not exist.");
+            return ValidationProblem(ModelState);
+        }
+
+        return CreatedAtAction(nameof(GetById), new { id = result.Ticket!.Id }, result.Ticket);
     }
 
     [HttpPut("{id:int}")]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Agent}")]
     [EnableRateLimiting("write")]
     [ProducesResponseType(typeof(TicketDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -79,18 +98,29 @@ public sealed class TicketsController(ITicketService ticketService) : Controller
         [FromBody] UpdateTicketRequest request,
         CancellationToken cancellationToken)
     {
+        var isAdmin = User.IsInRole(AppRoles.Admin);
+        if (!isAdmin && !string.IsNullOrWhiteSpace(request.AssignedToUserId))
+        {
+            return Forbid();
+        }
+
         var actingUserId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var updated = await ticketService.UpdateAsync(id, request, actingUserId, cancellationToken);
-        if (updated is null)
+        var result = await ticketService.UpdateAsync(id, request, actingUserId, canAssign: isAdmin, cancellationToken);
+        if (!result.Found)
         {
             return TicketNotFound(id);
         }
 
-        return Ok(updated);
+        if (!result.AssigneeValid)
+        {
+            ModelState.AddModelError(nameof(request.AssignedToUserId), "Selected assignee user does not exist.");
+            return ValidationProblem(ModelState);
+        }
+
+        return Ok(result.Ticket);
     }
 
     [HttpPatch("{id:int}/status")]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Agent}")]
     [EnableRateLimiting("write")]
     [ProducesResponseType(typeof(TicketDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
@@ -112,8 +142,36 @@ public sealed class TicketsController(ITicketService ticketService) : Controller
         return Ok(updated);
     }
 
+    [HttpPatch("{id:int}/assign")]
+    [Authorize(Roles = AppRoles.Admin)]
+    [EnableRateLimiting("write")]
+    [ProducesResponseType(typeof(TicketDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ValidationProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<TicketDto>> Assign(
+        int id,
+        [FromBody] AssignTicketRequest request,
+        CancellationToken cancellationToken)
+    {
+        var actingAdminId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? string.Empty;
+        var result = await ticketService.AssignAsync(id, request.AssignedToUserId, actingAdminId, cancellationToken);
+        if (!result.Found)
+        {
+            return TicketNotFound(id);
+        }
+
+        if (!result.AssigneeValid)
+        {
+            ModelState.AddModelError(nameof(request.AssignedToUserId), "Selected assignee user does not exist.");
+            return ValidationProblem(ModelState);
+        }
+
+        return Ok(result.Ticket);
+    }
+
     [HttpDelete("{id:int}")]
-    [Authorize(Roles = $"{AppRoles.Admin},{AppRoles.Agent}")]
     [EnableRateLimiting("write")]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]

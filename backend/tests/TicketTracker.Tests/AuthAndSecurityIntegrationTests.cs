@@ -155,6 +155,65 @@ public sealed class AuthAndSecurityIntegrationTests(TestWebApplicationFactory fa
     }
 
     [Fact]
+    public async Task TicketAssignment_RequiresAdmin_AndAdminCanCheckStatusByAssignee()
+    {
+        var (agentClient, agentAuth) = await factory.RegisterAgentClientAsync("assignee@test.local", "Valid#Password123!", "Assigned Agent");
+        using var adminClient = await factory.CreateAdminClientAsync();
+
+        // Agent cannot specify assigned_to_user_id on create
+        var agentAssignCreate = await agentClient.PostAsJsonAsync("/api/tickets", new
+        {
+            title = "Should forbid assign",
+            assigned_to_user_id = agentAuth.User.Id
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, agentAssignCreate.StatusCode);
+
+        // Agent creates unassigned ticket
+        var createResp = await agentClient.PostAsJsonAsync("/api/tickets", new
+        {
+            title = "Billing sync issue",
+            priority = "high"
+        });
+        createResp.EnsureSuccessStatusCode();
+        var ticket = (await createResp.Content.ReadFromJsonAsync<TicketDto>(TestWebApplicationFactory.JsonOptions))!;
+
+        // Agent cannot call PATCH /assign
+        var agentPatchAssign = await agentClient.PatchAsJsonAsync(
+            $"/api/tickets/{ticket.Id}/assign",
+            new { assigned_to_user_id = agentAuth.User.Id });
+        Assert.Equal(HttpStatusCode.Forbidden, agentPatchAssign.StatusCode);
+
+        // Admin assigns ticket to Agent
+        var adminAssign = await adminClient.PatchAsJsonAsync(
+            $"/api/tickets/{ticket.Id}/assign",
+            new { assigned_to_user_id = agentAuth.User.Id });
+        Assert.Equal(HttpStatusCode.OK, adminAssign.StatusCode);
+        var assigned = await adminAssign.Content.ReadFromJsonAsync<TicketDto>(TestWebApplicationFactory.JsonOptions);
+        Assert.NotNull(assigned);
+        Assert.Equal(agentAuth.User.Id, assigned.AssignedToUserId);
+        Assert.Equal("Assigned Agent", assigned.AssignedToName);
+
+        // Filter tickets by assignee
+        var filteredResp = await agentClient.GetAsync($"/api/tickets?assignedToUserId={agentAuth.User.Id}");
+        Assert.Equal(HttpStatusCode.OK, filteredResp.StatusCode);
+        var filtered = await filteredResp.Content.ReadFromJsonAsync<PagedResult<TicketDto>>(TestWebApplicationFactory.JsonOptions);
+        Assert.NotNull(filtered);
+        Assert.Single(filtered.Items);
+
+        // Admin checks status-by-assignee breakdown
+        var statusResp = await adminClient.GetAsync("/api/admin/tickets/status-by-assignee");
+        Assert.Equal(HttpStatusCode.OK, statusResp.StatusCode);
+        var summaryRows = await statusResp.Content.ReadFromJsonAsync<List<AssigneeTicketStatusSummaryDto>>(
+            TestWebApplicationFactory.JsonOptions);
+        Assert.NotNull(summaryRows);
+        var agentRow = Assert.Single(summaryRows, r => r.UserId == agentAuth.User.Id);
+        Assert.Equal(1, agentRow.Open);
+        Assert.Equal(0, agentRow.InProgress);
+        Assert.Equal(0, agentRow.Closed);
+        Assert.Equal(1, agentRow.Total);
+    }
+
+    [Fact]
     public async Task SecurityHeaders_ArePresentOnApiResponses()
     {
         using var client = factory.CreateClient();

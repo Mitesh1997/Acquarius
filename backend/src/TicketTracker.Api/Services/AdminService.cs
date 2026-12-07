@@ -13,6 +13,7 @@ public interface IAdminService
     Task<IReadOnlyList<AdminUserDto>> GetUsersAsync(CancellationToken cancellationToken = default);
     Task<UpdateRoleResult> UpdateUserRoleAsync(string targetUserId, string role, string actingAdminUserId, CancellationToken cancellationToken = default);
     Task<int> PurgeClosedTicketsAsync(CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AssigneeTicketStatusSummaryDto>> GetTicketStatusByAssigneeAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed class AdminService(
@@ -125,5 +126,72 @@ public sealed class AdminService(
 
         logger.LogInformation("Purged {DeletedCount} closed tickets.", deleted);
         return deleted;
+    }
+
+    public async Task<IReadOnlyList<AssigneeTicketStatusSummaryDto>> GetTicketStatusByAssigneeAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var grouped = await db.Tickets
+            .AsNoTracking()
+            .GroupBy(t => new { t.AssignedToUserId, t.Status })
+            .Select(g => new
+            {
+                g.Key.AssignedToUserId,
+                g.Key.Status,
+                Count = g.Count()
+            })
+            .ToListAsync(cancellationToken);
+
+        var users = await db.Users
+            .AsNoTracking()
+            .OrderBy(u => u.FullName)
+            .Select(u => new { u.Id, u.FullName, u.Email })
+            .ToListAsync(cancellationToken);
+
+        var countLookup = grouped
+            .GroupBy(x => x.AssignedToUserId ?? string.Empty)
+            .ToDictionary(
+                g => g.Key,
+                g => g.ToDictionary(item => item.Status, item => item.Count));
+
+        var results = new List<AssigneeTicketStatusSummaryDto>();
+
+        // Include every registered user so Admin can inspect workload and status across all staff
+        foreach (var u in users)
+        {
+            var counts = countLookup.GetValueOrDefault(u.Id);
+            var open = counts?.GetValueOrDefault(TicketStatus.Open) ?? 0;
+            var inProgress = counts?.GetValueOrDefault(TicketStatus.InProgress) ?? 0;
+            var closed = counts?.GetValueOrDefault(TicketStatus.Closed) ?? 0;
+
+            results.Add(new AssigneeTicketStatusSummaryDto(
+                u.Id,
+                u.FullName,
+                u.Email,
+                open,
+                inProgress,
+                closed,
+                open + inProgress + closed));
+        }
+
+        // Also include unassigned bucket if any unassigned tickets exist
+        var unassignedCounts = countLookup.GetValueOrDefault(string.Empty);
+        if (unassignedCounts is not null)
+        {
+            var open = unassignedCounts.GetValueOrDefault(TicketStatus.Open);
+            var inProgress = unassignedCounts.GetValueOrDefault(TicketStatus.InProgress);
+            var closed = unassignedCounts.GetValueOrDefault(TicketStatus.Closed);
+
+            results.Add(new AssigneeTicketStatusSummaryDto(
+                null,
+                "Unassigned",
+                null,
+                open,
+                inProgress,
+                closed,
+                open + inProgress + closed));
+        }
+
+        return results;
     }
 }

@@ -1,6 +1,7 @@
 import type {
   AdminUser,
   AppRole,
+  AssigneeTicketStatusSummary,
   AuthResponse,
   LoginPayload,
   PurgeClosedTicketsResult,
@@ -8,6 +9,7 @@ import type {
   UserInfo,
 } from '../types/auth';
 import type {
+  AssigneeOption,
   CreateTicketPayload,
   PagedResult,
   ProblemDetails,
@@ -206,11 +208,20 @@ export function purgeClosedTickets(): Promise<PurgeClosedTicketsResult> {
   });
 }
 
+export function getAssigneeTicketStatusSummary(
+  signal?: AbortSignal,
+): Promise<AssigneeTicketStatusSummary[]> {
+  return request<AssigneeTicketStatusSummary[]>('/api/admin/tickets/status-by-assignee', {
+    signal,
+  });
+}
+
 // Ticket API
 export function listTickets(params: TicketQueryParams, signal?: AbortSignal): Promise<PagedResult<Ticket>> {
   const searchParams = new URLSearchParams();
   if (params.status) searchParams.set('status', params.status);
   if (params.priority) searchParams.set('priority', params.priority);
+  if (params.assignedToUserId) searchParams.set('assignedToUserId', params.assignedToUserId);
   if (params.search && params.search.trim().length > 0) {
     searchParams.set('search', params.search.trim());
   }
@@ -220,6 +231,17 @@ export function listTickets(params: TicketQueryParams, signal?: AbortSignal): Pr
   const queryString = searchParams.toString();
   const suffix = queryString ? `?${queryString}` : '';
   return request<PagedResult<Ticket>>(`/api/tickets${suffix}`, { signal });
+}
+
+export function getTicketAssignees(signal?: AbortSignal): Promise<AssigneeOption[]> {
+  return request<AssigneeOption[]>('/api/tickets/assignees', { signal });
+}
+
+export function assignTicket(id: number, assignedToUserId: string | null): Promise<Ticket> {
+  return request<Ticket>(`/api/tickets/${id}/assign`, {
+    method: 'PATCH',
+    body: JSON.stringify({ assigned_to_user_id: assignedToUserId }),
+  });
 }
 
 export function getTicketSummary(signal?: AbortSignal): Promise<TicketSummary> {

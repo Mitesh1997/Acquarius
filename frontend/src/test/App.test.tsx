@@ -29,6 +29,8 @@ const SAMPLE_TICKETS: Ticket[] = [
     description: 'Apple Pay modal closes immediately.',
     status: 'open',
     priority: 'high',
+    assigned_to_user_id: 'agent-1',
+    assigned_to_name: 'Alice Agent',
     created_at: '2026-05-01T10:00:00Z',
     updated_at: '2026-05-01T10:00:00Z',
   },
@@ -38,6 +40,8 @@ const SAMPLE_TICKETS: Ticket[] = [
     description: null,
     status: 'in_progress',
     priority: 'medium',
+    assigned_to_user_id: null,
+    assigned_to_name: null,
     created_at: '2026-05-01T09:00:00Z',
     updated_at: '2026-05-01T09:30:00Z',
   },
@@ -120,6 +124,21 @@ describe('Support Ticket Tracker App', () => {
           ]),
         );
       }
+      if (url.includes('/api/admin/tickets/status-by-assignee')) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              user_id: AGENT_USER.id,
+              full_name: AGENT_USER.full_name,
+              email: AGENT_USER.email,
+              open: 1,
+              in_progress: 0,
+              closed: 0,
+              total: 1,
+            },
+          ]),
+        );
+      }
       if (url.includes('/api/auth/register') && init?.method === 'POST') {
         return Promise.resolve(
           jsonResponse(
@@ -142,6 +161,7 @@ describe('Support Ticket Tracker App', () => {
     const user = userEvent.setup();
 
     expect(await screen.findByText('Administration Console')).toBeInTheDocument();
+    expect(await screen.findByText('Ticket Status by Assignee')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Admin' })).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Full Name'), 'New Agent');
@@ -178,6 +198,9 @@ describe('Support Ticket Tracker App', () => {
       const url = getRequestUrl(input);
       if (url.includes('/api/tickets/summary')) {
         return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
+      }
+      if (url.includes('/api/tickets/assignees')) {
+        return Promise.resolve(jsonResponse([]));
       }
       if (url.includes('/api/auth/refresh')) {
         const refreshed: AuthResponse = {
@@ -233,6 +256,9 @@ describe('Support Ticket Tracker App', () => {
       const url = getRequestUrl(input);
       if (url.includes('/api/tickets/summary')) {
         return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
+      }
+      if (url.includes('/api/tickets/assignees')) {
+        return Promise.resolve(jsonResponse([]));
       }
       return Promise.resolve(
         jsonResponse({ title: 'Service unavailable', detail: 'Database unreachable' }, 503),

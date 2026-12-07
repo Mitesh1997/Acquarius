@@ -5,6 +5,7 @@ import {
   STATUS_LABELS,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
+  type AssigneeOption,
   type TicketPriority,
   type TicketStatus,
 } from '../types/ticket';
@@ -17,11 +18,14 @@ export interface TicketFormValues {
   description: string;
   status: TicketStatus;
   priority: TicketPriority;
+  assignedToUserId: string | null;
 }
 
 interface TicketFormProps {
   mode: 'create' | 'edit';
   initialValues?: TicketFormValues;
+  canAssign?: boolean;
+  assignees?: readonly AssigneeOption[];
   submitLabel: string;
   onSubmit: (values: TicketFormValues) => Promise<void>;
   onCancel?: () => void;
@@ -37,6 +41,7 @@ const DEFAULT_VALUES: TicketFormValues = {
   description: '',
   status: 'open',
   priority: 'medium',
+  assignedToUserId: null,
 };
 
 function validateValues(values: TicketFormValues): FieldErrors {
@@ -59,6 +64,8 @@ function validateValues(values: TicketFormValues): FieldErrors {
 export function TicketForm({
   mode,
   initialValues = DEFAULT_VALUES,
+  canAssign = false,
+  assignees = [],
   submitLabel,
   onSubmit,
   onCancel,
@@ -237,6 +244,31 @@ export function TicketForm({
               {TICKET_STATUSES.map((status) => (
                 <option key={status} value={status}>
                   {STATUS_LABELS[status]}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {canAssign && (
+          <div className="form-field">
+            <label htmlFor={`ticket-assignee-${mode}`}>Assign To</label>
+            <select
+              id={`ticket-assignee-${mode}`}
+              name="assigned_to_user_id"
+              value={values.assignedToUserId ?? ''}
+              onChange={(e) =>
+                setValues((prev) => ({
+                  ...prev,
+                  assignedToUserId: e.target.value ? e.target.value : null,
+                }))
+              }
+              disabled={submitting}
+            >
+              <option value="">Unassigned</option>
+              {assignees.map((user) => (
+                <option key={user.id} value={user.id}>
+                  {user.full_name} ({user.roles[0] ?? 'Agent'})
                 </option>
               ))}
             </select>

@@ -65,4 +65,13 @@ public sealed class AdminController(IAdminService adminService) : ControllerBase
         var deletedCount = await adminService.PurgeClosedTicketsAsync(cancellationToken);
         return Ok(new PurgeClosedTicketsResultDto(deletedCount));
     }
+
+    [HttpGet("tickets/status-by-assignee")]
+    [ProducesResponseType(typeof(IReadOnlyList<AssigneeTicketStatusSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<AssigneeTicketStatusSummaryDto>>> GetTicketStatusByAssignee(
+        CancellationToken cancellationToken)
+    {
+        var summary = await adminService.GetTicketStatusByAssigneeAsync(cancellationToken);
+        return Ok(summary);
+    }
 }

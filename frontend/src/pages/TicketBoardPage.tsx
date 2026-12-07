@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
+  assignTicket,
   createTicket,
   deleteTicket,
+  getTicketAssignees,
   getTicketSummary,
   listTickets,
   updateTicket,
@@ -16,6 +19,7 @@ import { TicketList } from '../components/TicketList';
 import { TicketModal } from '../components/TicketModal';
 import { useDebounce } from '../hooks/useDebounce';
 import type {
+  AssigneeOption,
   PagedResult,
   Ticket,
   TicketPriority,
@@ -24,15 +28,20 @@ import type {
 } from '../types/ticket';
 
 export function TicketBoardPage() {
-  const { canManageTickets } = useAuth();
+  const { isAdmin, canManageTickets } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const [statusFilter, setStatusFilter] = useState<TicketStatus | undefined>(undefined);
   const [priorityFilter, setPriorityFilter] = useState<TicketPriority | undefined>(undefined);
+  const [assigneeFilter, setAssigneeFilter] = useState<string | undefined>(
+    () => searchParams.get('assignee') ?? undefined,
+  );
   const [searchInput, setSearchInput] = useState('');
   const debouncedSearch = useDebounce(searchInput, 250);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
+  const [assignees, setAssignees] = useState<AssigneeOption[]>([]);
   const [ticketsData, setTicketsData] = useState<PagedResult<Ticket> | null>(null);
   const [ticketsLoading, setTicketsLoading] = useState(true);
   const [ticketsError, setTicketsError] = useState<string | null>(null);
@@ -55,6 +64,16 @@ export function TicketBoardPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    getTicketAssignees(controller.signal)
+      .then((list) => setAssignees(list))
+      .catch(() => {
+        // Non-fatal if assignee lookup fails; list still functions
+      });
+    return () => controller.abort();
+  }, [refreshToken]);
+
+  useEffect(() => {
+    const controller = new AbortController();
     setTicketsLoading(true);
     setTicketsError(null);
 
@@ -62,6 +81,7 @@ export function TicketBoardPage() {
       {
         status: statusFilter,
         priority: priorityFilter,
+        assignedToUserId: assigneeFilter,
         search: debouncedSearch,
         page,
         pageSize,
@@ -82,7 +102,7 @@ export function TicketBoardPage() {
       });
 
     return () => controller.abort();
-  }, [statusFilter, priorityFilter, debouncedSearch, page, pageSize, refreshToken]);
+  }, [statusFilter, priorityFilter, assigneeFilter, debouncedSearch, page, pageSize, refreshToken]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -116,6 +136,16 @@ export function TicketBoardPage() {
     setPage(1);
   };
 
+  const handleAssigneeFilterChange = (nextAssignee?: string) => {
+    setAssigneeFilter(nextAssignee);
+    setPage(1);
+    if (nextAssignee) {
+      setSearchParams({ assignee: nextAssignee }, { replace: true });
+    } else {
+      setSearchParams({}, { replace: true });
+    }
+  };
+
   const handleSearchChange = (nextSearch: string) => {
     setSearchInput(nextSearch);
     setPage(1);
@@ -124,6 +154,8 @@ export function TicketBoardPage() {
   const handleResetFilters = () => {
     setStatusFilter(undefined);
     setPriorityFilter(undefined);
+    setAssigneeFilter(undefined);
+    setSearchParams({}, { replace: true });
     setSearchInput('');
     setPage(1);
   };
@@ -134,6 +166,7 @@ export function TicketBoardPage() {
       title: values.title,
       description: values.description || null,
       priority: values.priority,
+      ...(isAdmin ? { assigned_to_user_id: values.assignedToUserId } : {}),
     });
     setPage(1);
     refreshAll();
@@ -146,6 +179,7 @@ export function TicketBoardPage() {
       description: values.description || null,
       status: values.status,
       priority: values.priority,
+      ...(isAdmin ? { assigned_to_user_id: values.assignedToUserId } : {}),
     });
     setEditingTicket(null);
     refreshAll();
@@ -160,6 +194,21 @@ export function TicketBoardPage() {
     } catch (err: unknown) {
       setActionError(
         err instanceof Error ? err.message : 'Failed to update ticket status.',
+      );
+    } finally {
+      setUpdatingTicketId(null);
+    }
+  };
+
+  const handleInlineAssigneeChange = async (id: number, assignedToUserId: string | null) => {
+    setActionError(null);
+    setUpdatingTicketId(id);
+    try {
+      await assignTicket(id, assignedToUserId);
+      refreshAll();
+    } catch (err: unknown) {
+      setActionError(
+        err instanceof Error ? err.message : 'Failed to assign ticket.',
       );
     } finally {
       setUpdatingTicketId(null);
@@ -186,7 +235,7 @@ export function TicketBoardPage() {
   };
 
   const hasActiveFilters = Boolean(
-    statusFilter || priorityFilter || debouncedSearch.trim().length > 0,
+    statusFilter || priorityFilter || assigneeFilter || debouncedSearch.trim().length > 0,
   );
 
   return (
@@ -233,6 +282,8 @@ export function TicketBoardPage() {
           {showCreateForm && (
             <TicketForm
               mode="create"
+              canAssign={isAdmin}
+              assignees={assignees}
               submitLabel="Create Ticket"
               onSubmit={handleCreateTicket}
             />
@@ -244,18 +295,21 @@ export function TicketBoardPage() {
         <div className="section-header">
           <h2>Tickets</h2>
           <p className="muted-text">
-            {canManageTickets
-              ? 'Filter by status, search titles, or update progress inline.'
-              : 'Filter by status or search titles.'}
+            {isAdmin
+              ? 'Filter by status or assignee, assign tickets to staff, or update progress inline.'
+              : 'Filter by status, search titles, or update progress inline.'}
           </p>
         </div>
 
         <TicketFilters
           status={statusFilter}
           priority={priorityFilter}
+          assignedToUserId={assigneeFilter}
+          assignees={assignees}
           search={searchInput}
           onStatusChange={handleStatusFilterChange}
           onPriorityChange={handlePriorityFilterChange}
+          onAssigneeChange={handleAssigneeFilterChange}
           onSearchChange={handleSearchChange}
           onReset={handleResetFilters}
         />
@@ -267,9 +321,12 @@ export function TicketBoardPage() {
           updatingTicketId={updatingTicketId}
           hasActiveFilters={hasActiveFilters}
           canManageTickets={canManageTickets}
+          canAssignTickets={isAdmin}
+          assignees={assignees}
           onRetry={refreshAll}
           onResetFilters={handleResetFilters}
           onStatusChange={(id, status) => void handleInlineStatusChange(id, status)}
+          onAssigneeChange={(id, userId) => void handleInlineAssigneeChange(id, userId)}
           onEdit={(ticket) => setEditingTicket(ticket)}
           onRequestDelete={(ticket) => setDeletingTicket(ticket)}
           onPageChange={setPage}
@@ -284,6 +341,8 @@ export function TicketBoardPage() {
         <>
           <TicketModal
             ticket={editingTicket}
+            canAssign={isAdmin}
+            assignees={assignees}
             onClose={() => setEditingTicket(null)}
             onSave={handleEditTicket}
           />
