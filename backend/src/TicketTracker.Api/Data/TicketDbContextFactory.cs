@@ -4,8 +4,8 @@ using Microsoft.EntityFrameworkCore.Design;
 namespace TicketTracker.Api.Data;
 
 /// <summary>
-/// Allows EF Core tooling (e.g. dotnet ef migrations) to instantiate TicketDbContext
-/// without booting the full web host or requiring an active SQL Server connection.
+/// Allows EF Core design-time tooling (dotnet ef migrations) to build the SQL Server model
+/// using externalized configuration or a non-privileged local design-time stub.
 /// </summary>
 public sealed class TicketDbContextFactory : IDesignTimeDbContextFactory<TicketDbContext>
 {
@@ -14,12 +14,15 @@ public sealed class TicketDbContextFactory : IDesignTimeDbContextFactory<TicketD
         var configuration = new ConfigurationBuilder()
             .SetBasePath(Directory.GetCurrentDirectory())
             .AddJsonFile("appsettings.json", optional: true)
-            .AddJsonFile("appsettings.Development.json", optional: true)
+            .AddUserSecrets<TicketDbContextFactory>(optional: true)
             .AddEnvironmentVariables()
             .Build();
 
-        var connectionString = configuration.GetConnectionString("DefaultConnection")
-            ?? "Server=localhost;Database=TicketTrackerDb;Trusted_Connection=True;TrustServerCertificate=True;";
+        var connectionString = configuration.GetConnectionString("DefaultConnection");
+        if (string.IsNullOrWhiteSpace(connectionString))
+        {
+            connectionString = "Server=(localdb)\\mssqllocaldb;Database=TicketTrackerDesignTime;";
+        }
 
         var optionsBuilder = new DbContextOptionsBuilder<TicketDbContext>();
         optionsBuilder.UseSqlServer(connectionString);

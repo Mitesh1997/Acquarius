@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using TicketTracker.Api.Data;
 using TicketTracker.Api.Domain;
 using TicketTracker.Api.DTOs;
+using TicketTracker.Api.Security;
 
 namespace TicketTracker.Api.Services;
 
@@ -15,6 +16,8 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             t.Description,
             t.Status,
             t.Priority,
+            t.CreatedByUserId,
+            t.UpdatedByUserId,
             t.CreatedAt,
             t.UpdatedAt);
 
@@ -36,9 +39,13 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
 
         if (!string.IsNullOrWhiteSpace(query.Search))
         {
-            var escapedSearch = EscapeLikePattern(query.Search.Trim());
-            var pattern = $"%{escapedSearch}%";
-            ticketsQuery = ticketsQuery.Where(t => EF.Functions.Like(t.Title, pattern, "\\"));
+            var sanitizedSearch = InputSanitizer.SanitizeText(query.Search);
+            if (sanitizedSearch.Length > 0)
+            {
+                var escapedSearch = EscapeLikePattern(sanitizedSearch);
+                var pattern = $"%{escapedSearch}%";
+                ticketsQuery = ticketsQuery.Where(t => EF.Functions.Like(t.Title, pattern, "\\"));
+            }
         }
 
         var totalCount = await ticketsQuery.CountAsync(cancellationToken);
@@ -71,15 +78,20 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
-    public async Task<TicketDto> CreateAsync(CreateTicketRequest request, CancellationToken cancellationToken = default)
+    public async Task<TicketDto> CreateAsync(
+        CreateTicketRequest request,
+        string? actingUserId = null,
+        CancellationToken cancellationToken = default)
     {
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var ticket = new Ticket
         {
-            Title = request.Title.Trim(),
+            Title = InputSanitizer.SanitizeText(request.Title),
             Description = NormalizeDescription(request.Description),
             Status = request.Status ?? TicketStatus.Open,
             Priority = request.Priority ?? TicketPriority.Medium,
+            CreatedByUserId = actingUserId,
+            UpdatedByUserId = actingUserId,
             CreatedAt = now,
             UpdatedAt = now
         };
@@ -90,7 +102,11 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
         return MapToDto(ticket);
     }
 
-    public async Task<TicketDto?> UpdateAsync(int id, UpdateTicketRequest request, CancellationToken cancellationToken = default)
+    public async Task<TicketDto?> UpdateAsync(
+        int id,
+        UpdateTicketRequest request,
+        string? actingUserId = null,
+        CancellationToken cancellationToken = default)
     {
         var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (ticket is null)
@@ -98,10 +114,11 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             return null;
         }
 
-        ticket.Title = request.Title.Trim();
+        ticket.Title = InputSanitizer.SanitizeText(request.Title);
         ticket.Description = NormalizeDescription(request.Description);
         ticket.Status = request.Status!.Value;
         ticket.Priority = request.Priority!.Value;
+        ticket.UpdatedByUserId = actingUserId;
         ticket.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
 
         await db.SaveChangesAsync(cancellationToken);
@@ -109,7 +126,11 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
         return MapToDto(ticket);
     }
 
-    public async Task<TicketDto?> UpdateStatusAsync(int id, TicketStatus status, CancellationToken cancellationToken = default)
+    public async Task<TicketDto?> UpdateStatusAsync(
+        int id,
+        TicketStatus status,
+        string? actingUserId = null,
+        CancellationToken cancellationToken = default)
     {
         var ticket = await db.Tickets.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
         if (ticket is null)
@@ -120,6 +141,7 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
         if (ticket.Status != status)
         {
             ticket.Status = status;
+            ticket.UpdatedByUserId = actingUserId;
             ticket.UpdatedAt = timeProvider.GetUtcNow().UtcDateTime;
             await db.SaveChangesAsync(cancellationToken);
         }
@@ -178,6 +200,8 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             ticket.Description,
             ticket.Status,
             ticket.Priority,
+            ticket.CreatedByUserId,
+            ticket.UpdatedByUserId,
             ticket.CreatedAt,
             ticket.UpdatedAt);
 
@@ -188,7 +212,8 @@ public sealed class TicketService(TicketDbContext db, TimeProvider timeProvider)
             return null;
         }
 
-        return description.Trim();
+        var sanitized = InputSanitizer.SanitizeText(description, allowNewlines: true);
+        return sanitized.Length == 0 ? null : sanitized;
     }
 
     private static string EscapeLikePattern(string input) =>

@@ -46,17 +46,19 @@ public sealed class TicketConfiguration : IEntityTypeConfiguration<Ticket>
             .HasMaxLength(20)
             .HasConversion(priorityConverter);
 
-        var utcDateTimeConverter = new ValueConverter<DateTime, DateTime>(
-            v => v.Kind == DateTimeKind.Utc ? v : v.ToUniversalTime(),
-            v => DateTime.SpecifyKind(v, DateTimeKind.Utc));
+        builder.Property(t => t.CreatedByUserId)
+            .HasMaxLength(450);
+
+        builder.Property(t => t.UpdatedByUserId)
+            .HasMaxLength(450);
 
         builder.Property(t => t.CreatedAt)
             .IsRequired()
-            .HasConversion(utcDateTimeConverter);
+            .HasConversion(EfValueConverters.UtcDateTime);
 
         builder.Property(t => t.UpdatedAt)
             .IsRequired()
-            .HasConversion(utcDateTimeConverter);
+            .HasConversion(EfValueConverters.UtcDateTime);
 
         // Supports filtered + ordered ticket listing and DB-side summary aggregations
         builder.HasIndex(t => new { t.Status, t.CreatedAt })

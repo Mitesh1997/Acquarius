@@ -10,6 +10,8 @@ public sealed record TicketDto(
     [property: JsonPropertyName("description")] string? Description,
     [property: JsonPropertyName("status")] TicketStatus Status,
     [property: JsonPropertyName("priority")] TicketPriority Priority,
+    [property: JsonPropertyName("created_by_user_id")] string? CreatedByUserId,
+    [property: JsonPropertyName("updated_by_user_id")] string? UpdatedByUserId,
     [property: JsonPropertyName("created_at")] DateTime CreatedAt,
     [property: JsonPropertyName("updated_at")] DateTime UpdatedAt);
 
