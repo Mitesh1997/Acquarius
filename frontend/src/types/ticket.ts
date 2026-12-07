@@ -22,6 +22,8 @@ export interface Ticket {
   description: string | null;
   status: TicketStatus;
   priority: TicketPriority;
+  created_by_user_id?: string | null;
+  updated_by_user_id?: string | null;
   created_at: string;
   updated_at: string;
 }

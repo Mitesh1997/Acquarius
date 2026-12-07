@@ -1,4 +1,13 @@
 import type {
+  AdminUser,
+  AppRole,
+  AuthResponse,
+  LoginPayload,
+  PurgeClosedTicketsResult,
+  RegisterPayload,
+  UserInfo,
+} from '../types/auth';
+import type {
   CreateTicketPayload,
   PagedResult,
   ProblemDetails,
@@ -8,6 +17,7 @@ import type {
   TicketSummary,
   UpdateTicketPayload,
 } from '../types/ticket';
+import { getAccessToken, setSessionTokens } from './authSession';
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, '') ?? '';
 
@@ -49,14 +59,76 @@ function parseProblemDetails(body: unknown): ProblemDetails {
   };
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+let activeRefreshPromise: Promise<AuthResponse | null> | null = null;
+
+export async function refreshSession(): Promise<AuthResponse | null> {
+  if (activeRefreshPromise) {
+    return activeRefreshPromise;
+  }
+
+  activeRefreshPromise = (async () => {
+    try {
+      const response = await fetch(`${API_BASE}/api/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      if (!response.ok) {
+        setSessionTokens(null, null);
+        return null;
+      }
+
+      const data = (await response.json()) as AuthResponse;
+      setSessionTokens(data.access_token, data.user);
+      return data;
+    } catch {
+      setSessionTokens(null, null);
+      return null;
+    } finally {
+      activeRefreshPromise = null;
+    }
+  })();
+
+  return activeRefreshPromise;
+}
+
+const NON_REFRESHABLE_AUTH_PATHS = new Set([
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/refresh',
+]);
+
+async function request<T>(
+  path: string,
+  init?: RequestInit,
+  allowRefreshRetry = true,
+): Promise<T> {
+  const token = getAccessToken();
+  const headers = new Headers(init?.headers);
+  if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...init?.headers,
-    },
+    credentials: 'include',
+    headers,
   });
+
+  if (
+    response.status === 401
+    && allowRefreshRetry
+    && !NON_REFRESHABLE_AUTH_PATHS.has(path)
+  ) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      return request<T>(path, init, false);
+    }
+  }
 
   if (!response.ok) {
     let parsed: ProblemDetails = {};
@@ -83,6 +155,64 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await response.json()) as T;
 }
 
+// Auth API
+export async function login(payload: LoginPayload): Promise<AuthResponse> {
+  const auth = await request<AuthResponse>(
+    '/api/auth/login',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    false,
+  );
+  setSessionTokens(auth.access_token, auth.user);
+  return auth;
+}
+
+export async function register(payload: RegisterPayload): Promise<AuthResponse> {
+  const auth = await request<AuthResponse>(
+    '/api/auth/register',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    },
+    false,
+  );
+  setSessionTokens(auth.access_token, auth.user);
+  return auth;
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await request<void>('/api/auth/logout', { method: 'POST' }, false);
+  } finally {
+    setSessionTokens(null, null);
+  }
+}
+
+export function getCurrentUser(): Promise<UserInfo> {
+  return request<UserInfo>('/api/auth/me');
+}
+
+// Admin API
+export function getAdminUsers(signal?: AbortSignal): Promise<AdminUser[]> {
+  return request<AdminUser[]>('/api/admin/users', { signal });
+}
+
+export function updateAdminUserRole(userId: string, role: AppRole): Promise<AdminUser> {
+  return request<AdminUser>(`/api/admin/users/${encodeURIComponent(userId)}/role`, {
+    method: 'PUT',
+    body: JSON.stringify({ role }),
+  });
+}
+
+export function purgeClosedTickets(): Promise<PurgeClosedTicketsResult> {
+  return request<PurgeClosedTicketsResult>('/api/admin/tickets/closed', {
+    method: 'DELETE',
+  });
+}
+
+// Ticket API
 export function listTickets(params: TicketQueryParams, signal?: AbortSignal): Promise<PagedResult<Ticket>> {
   const searchParams = new URLSearchParams();
   if (params.status) searchParams.set('status', params.status);

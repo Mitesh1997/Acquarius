@@ -13,6 +13,7 @@ interface TicketListProps {
   error: string | null;
   updatingTicketId: number | null;
   hasActiveFilters: boolean;
+  canManageTickets: boolean;
   onRetry: () => void;
   onResetFilters: () => void;
   onStatusChange: (ticketId: number, status: TicketStatus) => void;
@@ -36,6 +37,7 @@ export function TicketList({
   error,
   updatingTicketId,
   hasActiveFilters,
+  canManageTickets,
   onRetry,
   onResetFilters,
   onStatusChange,
@@ -74,7 +76,9 @@ export function TicketList({
         <p className="muted-text">
           {hasActiveFilters
             ? 'Try adjusting your search term or status filter.'
-            : 'Create your first support ticket using the form above.'}
+            : canManageTickets
+              ? 'Create your first support ticket using the form above.'
+              : 'Sign in to create or manage support tickets.'}
         </p>
         {hasActiveFilters && (
           <button type="button" className="btn btn-secondary" onClick={onResetFilters}>
@@ -101,7 +105,7 @@ export function TicketList({
               <th>Priority</th>
               <th>Status</th>
               <th>Created</th>
-              <th className="actions-col">Actions</th>
+              {canManageTickets && <th className="actions-col">Actions</th>}
             </tr>
           </thead>
           <tbody>
@@ -111,13 +115,17 @@ export function TicketList({
                 <tr key={ticket.id}>
                   <td className="mono-cell">#{ticket.id}</td>
                   <td>
-                    <button
-                      type="button"
-                      className="ticket-title-btn"
-                      onClick={() => onEdit(ticket)}
-                    >
-                      {ticket.title}
-                    </button>
+                    {canManageTickets ? (
+                      <button
+                        type="button"
+                        className="ticket-title-btn"
+                        onClick={() => onEdit(ticket)}
+                      >
+                        {ticket.title}
+                      </button>
+                    ) : (
+                      <span className="ticket-title-text">{ticket.title}</span>
+                    )}
                     {ticket.description && (
                       <p className="ticket-desc-preview">{ticket.description}</p>
                     )}
@@ -128,41 +136,49 @@ export function TicketList({
                     </span>
                   </td>
                   <td>
-                    <select
-                      aria-label={`Status for ticket ${ticket.id}`}
-                      className={`status-select status-select--${ticket.status}`}
-                      value={ticket.status}
-                      disabled={isUpdating}
-                      onChange={(e) =>
-                        onStatusChange(ticket.id, e.target.value as TicketStatus)
-                      }
-                    >
-                      {TICKET_STATUSES.map((status) => (
-                        <option key={status} value={status}>
-                          {STATUS_LABELS[status]}
-                        </option>
-                      ))}
-                    </select>
+                    {canManageTickets ? (
+                      <select
+                        aria-label={`Status for ticket ${ticket.id}`}
+                        className={`status-select status-select--${ticket.status}`}
+                        value={ticket.status}
+                        disabled={isUpdating}
+                        onChange={(e) =>
+                          onStatusChange(ticket.id, e.target.value as TicketStatus)
+                        }
+                      >
+                        {TICKET_STATUSES.map((status) => (
+                          <option key={status} value={status}>
+                            {STATUS_LABELS[status]}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className={`badge badge--status-${ticket.status}`}>
+                        {STATUS_LABELS[ticket.status]}
+                      </span>
+                    )}
                   </td>
                   <td className="date-cell">{formatDate(ticket.created_at)}</td>
-                  <td className="actions-col">
-                    <div className="row-actions">
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => onEdit(ticket)}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-danger-ghost btn-sm"
-                        onClick={() => onRequestDelete(ticket)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
+                  {canManageTickets && (
+                    <td className="actions-col">
+                      <div className="row-actions">
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          onClick={() => onEdit(ticket)}
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-danger-ghost btn-sm"
+                          onClick={() => onRequestDelete(ticket)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -183,51 +199,63 @@ export function TicketList({
                 </span>
               </div>
 
-              <button
-                type="button"
-                className="ticket-title-btn"
-                onClick={() => onEdit(ticket)}
-              >
-                {ticket.title}
-              </button>
+              {canManageTickets ? (
+                <button
+                  type="button"
+                  className="ticket-title-btn"
+                  onClick={() => onEdit(ticket)}
+                >
+                  {ticket.title}
+                </button>
+              ) : (
+                <span className="ticket-title-text">{ticket.title}</span>
+              )}
 
               {ticket.description && (
                 <p className="ticket-desc-preview">{ticket.description}</p>
               )}
 
               <div className="mobile-card-controls">
-                <select
-                  aria-label={`Mobile status for ticket ${ticket.id}`}
-                  className={`status-select status-select--${ticket.status}`}
-                  value={ticket.status}
-                  disabled={isUpdating}
-                  onChange={(e) =>
-                    onStatusChange(ticket.id, e.target.value as TicketStatus)
-                  }
-                >
-                  {TICKET_STATUSES.map((status) => (
-                    <option key={status} value={status}>
-                      {STATUS_LABELS[status]}
-                    </option>
-                  ))}
-                </select>
+                {canManageTickets ? (
+                  <select
+                    aria-label={`Mobile status for ticket ${ticket.id}`}
+                    className={`status-select status-select--${ticket.status}`}
+                    value={ticket.status}
+                    disabled={isUpdating}
+                    onChange={(e) =>
+                      onStatusChange(ticket.id, e.target.value as TicketStatus)
+                    }
+                  >
+                    {TICKET_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {STATUS_LABELS[status]}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <span className={`badge badge--status-${ticket.status}`}>
+                    {STATUS_LABELS[ticket.status]}
+                  </span>
+                )}
 
-                <div className="row-actions">
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => onEdit(ticket)}
-                  >
-                    Edit
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-danger-ghost btn-sm"
-                    onClick={() => onRequestDelete(ticket)}
-                  >
-                    Delete
-                  </button>
-                </div>
+                {canManageTickets && (
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => onEdit(ticket)}
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger-ghost btn-sm"
+                      onClick={() => onRequestDelete(ticket)}
+                    >
+                      Delete
+                    </button>
+                  </div>
+                )}
               </div>
               <span className="date-cell">Created {formatDate(ticket.created_at)}</span>
             </article>

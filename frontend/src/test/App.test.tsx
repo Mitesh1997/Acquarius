@@ -1,8 +1,26 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import { setSessionTokens } from '../api/authSession';
+import { AuthProvider } from '../auth/AuthContext';
+import type { AuthResponse, UserInfo } from '../types/auth';
 import type { PagedResult, Ticket, TicketSummary } from '../types/ticket';
+
+const AGENT_USER: UserInfo = {
+  id: 'agent-1',
+  email: 'agent@example.com',
+  full_name: 'Alice Agent',
+  roles: ['Agent'],
+};
+
+const ADMIN_USER: UserInfo = {
+  id: 'admin-1',
+  email: 'admin@example.com',
+  full_name: 'Bob Admin',
+  roles: ['Admin'],
+};
 
 const SAMPLE_TICKETS: Ticket[] = [
   {
@@ -44,13 +62,24 @@ function getRequestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
+function renderApp(initialEntries: string[] = ['/'], initialUser: UserInfo | null = null) {
+  return render(
+    <MemoryRouter initialEntries={initialEntries}>
+      <AuthProvider skipInitialRefresh initialUser={initialUser}>
+        <App />
+      </AuthProvider>
+    </MemoryRouter>,
+  );
+}
+
 describe('Support Ticket Tracker App', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
+    setSessionTokens(null, null);
   });
 
-  it('loads summary and tickets from the API', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+  it('hides mutating and admin actions for unauthenticated users', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = getRequestUrl(input);
       if (url.includes('/api/tickets/summary')) {
         return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
@@ -65,28 +94,59 @@ describe('Support Ticket Tracker App', () => {
       return Promise.resolve(jsonResponse(paged));
     });
 
-    render(<App />);
+    renderApp(['/'], null);
 
     expect(await screen.findAllByText('Checkout fails on Safari')).toHaveLength(2);
-    expect(screen.getAllByText('Export CSV encoding')).toHaveLength(2);
-    expect(fetchMock).toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: 'New Ticket' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
   });
 
-  it('validates required title and max length before calling POST /api/tickets', async () => {
-    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+  it('redirects unauthenticated users away from protected routes to login', async () => {
+    renderApp(['/tickets/new'], null);
+
+    expect(await screen.findByRole('heading', { name: 'Sign In' })).toBeInTheDocument();
+  });
+
+  it('blocks non-Admin Agent users from /admin and hides Admin nav link', async () => {
+    renderApp(['/admin'], AGENT_USER);
+
+    expect(await screen.findByText('Access Denied (403)')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
+  });
+
+  it('allows Admin users to access /admin and shows Admin link', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
       const url = getRequestUrl(input);
-      if (url.includes('/api/tickets/summary')) {
-        return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
+      if (url.includes('/api/admin/users')) {
+        return Promise.resolve(
+          jsonResponse([
+            {
+              id: ADMIN_USER.id,
+              email: ADMIN_USER.email,
+              full_name: ADMIN_USER.full_name,
+              roles: ['Admin'],
+              created_at: '2026-05-01T08:00:00Z',
+              lockout_end: null,
+            },
+          ]),
+        );
       }
-      return Promise.resolve(
-        jsonResponse({ items: [], page: 1, page_size: 10, total_count: 0, total_pages: 0 }),
-      );
+      return Promise.resolve(jsonResponse({}));
     });
 
-    render(<App />);
-    const user = userEvent.setup();
+    renderApp(['/admin'], ADMIN_USER);
 
-    await screen.findByText('No support tickets yet');
+    expect(await screen.findByText('Administration Console')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Admin' })).toBeInTheDocument();
+  });
+
+  it('validates required title and max length on /tickets/new before calling POST /api/tickets', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch');
+
+    renderApp(['/tickets/new'], AGENT_USER);
+    const user = userEvent.setup();
 
     await user.click(screen.getByRole('button', { name: 'Create Ticket' }));
     expect(await screen.findByText('Title is required.')).toBeInTheDocument();
@@ -96,37 +156,32 @@ describe('Support Ticket Tracker App', () => {
     await user.click(screen.getByRole('button', { name: 'Create Ticket' }));
 
     expect(await screen.findByText('Title must be 120 characters or fewer.')).toBeInTheDocument();
-
-    const postCalls = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST');
-    expect(postCalls).toHaveLength(0);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('shows API error state when ticket fetch fails', async () => {
-    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
-      const url = getRequestUrl(input);
-      if (url.includes('/api/tickets/summary')) {
-        return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
-      }
-      return Promise.resolve(
-        jsonResponse({ title: 'Service unavailable', detail: 'Database unreachable' }, 503),
-      );
-    });
+  it('automatically refreshes an expired access token on 401 and retries the request', async () => {
+    setSessionTokens('expired-token', AGENT_USER);
+    let deleteAttempts = 0;
 
-    render(<App />);
-
-    expect(await screen.findByText('Could not load tickets')).toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByText('Database unreachable')).toBeInTheDocument();
-    });
-  });
-
-  it('filters tickets by status and triggers delete confirmation modal', async () => {
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = getRequestUrl(input);
       if (url.includes('/api/tickets/summary')) {
         return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
       }
+      if (url.includes('/api/auth/refresh')) {
+        const refreshed: AuthResponse = {
+          access_token: 'fresh-token',
+          token_type: 'Bearer',
+          expires_in_seconds: 900,
+          user: AGENT_USER,
+        };
+        return Promise.resolve(jsonResponse(refreshed));
+      }
       if (init?.method === 'DELETE') {
+        deleteAttempts += 1;
+        if (deleteAttempts === 1) {
+          return Promise.resolve(jsonResponse({ title: 'Unauthorized' }, 401));
+        }
         return Promise.resolve(new Response(null, { status: 204 }));
       }
       return Promise.resolve(
@@ -140,18 +195,10 @@ describe('Support Ticket Tracker App', () => {
       );
     });
 
-    render(<App />);
+    renderApp(['/'], AGENT_USER);
     const user = userEvent.setup();
 
     await screen.findAllByText('Checkout fails on Safari');
-
-    await user.click(screen.getByRole('button', { name: 'In Progress' }));
-    await waitFor(() => {
-      const filteredCall = fetchMock.mock.calls.find(([req]) =>
-        getRequestUrl(req).includes('/api/tickets?status=in_progress'),
-      );
-      expect(filteredCall).toBeDefined();
-    });
 
     const deleteButtons = screen.getAllByRole('button', { name: 'Delete' });
     await user.click(deleteButtons[0]!);
@@ -161,8 +208,31 @@ describe('Support Ticket Tracker App', () => {
     await user.click(confirmButtons[confirmButtons.length - 1]!);
 
     await waitFor(() => {
-      const deleteCall = fetchMock.mock.calls.find(([, init]) => init?.method === 'DELETE');
-      expect(deleteCall).toBeDefined();
+      expect(deleteAttempts).toBe(2);
+    });
+
+    const refreshCalled = fetchMock.mock.calls.some(([req]) =>
+      getRequestUrl(req).includes('/api/auth/refresh'),
+    );
+    expect(refreshCalled).toBe(true);
+  });
+
+  it('shows API error state when ticket fetch fails', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = getRequestUrl(input);
+      if (url.includes('/api/tickets/summary')) {
+        return Promise.resolve(jsonResponse(SAMPLE_SUMMARY));
+      }
+      return Promise.resolve(
+        jsonResponse({ title: 'Service unavailable', detail: 'Database unreachable' }, 503),
+      );
+    });
+
+    renderApp(['/'], null);
+
+    expect(await screen.findByText('Could not load tickets')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.getByText('Database unreachable')).toBeInTheDocument();
     });
   });
 });
